@@ -169,6 +169,10 @@ function renderPlayerMoodRecs(moodId) {
           <i class="fa-solid fa-shuffle"></i>
           <span>Trộn bài</span>
         </button>
+        <button class="mpr-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${mood.id}')" title="Thêm bài hát bạn đã đăng vào mood này" aria-label="Thêm bài hát vào mood ${mood.name}">
+          <i class="fa-solid fa-circle-plus"></i>
+          <span>Thêm bài hát</span>
+        </button>
         <button class="mpr-action-btn secondary" type="button" onclick="playerSaveMoodPlaylist('${mood.id}')">
           <i class="fa-solid fa-plus"></i>
           <span>Lưu playlist</span>
