@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   MAX_GLOBAL_MUSIC_BYTES,
@@ -7,6 +8,16 @@ import {
   MAX_USER_MUSIC_BYTES,
   normalizeMusicTrack,
 } from '../server/music-limits.mjs';
+
+test('auth API imports every music limit referenced by its routes', () => {
+  const source = readFileSync(new URL('../server/auth-server.js', import.meta.url), 'utf8');
+  const importBlock = source.match(/import\s*\{([^}]+)\}\s*from '\.\/music-limits\.mjs';/s)?.[1];
+  assert.ok(importBlock, 'music-limits import must exist');
+
+  const importedLimits = new Set(importBlock.match(/\bMAX_[A-Z_]+\b/g) || []);
+  const referencedLimits = new Set(source.match(/\bMAX_[A-Z_]+\b/g) || []);
+  assert.deepEqual([...referencedLimits].filter(name => !importedLimits.has(name)), []);
+});
 
 test('music storage limits stay within the configured free-tier safety caps', () => {
   assert.equal(MAX_MUSIC_FILE_BYTES, 50 * 1024 * 1024);

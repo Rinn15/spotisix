@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from './passwords.mjs';
 import {
   MAX_GLOBAL_MUSIC_BYTES,
   MAX_DAILY_MUSIC_UPLOADS,
+  MAX_MUSIC_FILE_BYTES,
   MAX_USER_MUSIC_BYTES,
   normalizeMusicTrack,
 } from './music-limits.mjs';
