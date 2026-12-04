@@ -13,6 +13,7 @@ const runtimeAssets = [
   'js/player.js',
   'css/player.css',
   'music/tracks.json',
+  'music/vu-bao-tang-cua-nuoi-tiec.jpeg',
   'album_aurora.jpg',
   'album_jazz.jpg',
   'album_lofi.jpg',

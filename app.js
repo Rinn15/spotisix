@@ -2898,7 +2898,8 @@ async function resolveAudioDurationSeconds(source) {
 function addPublishedTrackToPlayer(track) {
   if (publishedTrackIndexes.has(track.id)) return publishedTrackIndexes.get(track.id);
   const covers = ['quan-son-tu.jpg', 'album_lofi.jpg', 'album_aurora.jpg', 'album_jazz.jpg', 'album_nova.jpg'];
-  const coverImg = covers[songs.length % covers.length];
+  const displayOverride = getTrackDisplayOverride(track.title);
+  const coverImg = displayOverride?.img || covers[songs.length % covers.length];
   const audioUrl = track.public_url || resolvePublishedTrackAudioUrl(track);
   const durationSeconds = Number(track.duration_seconds ?? track.duration ?? 0);
   const rawMoods = track.moods ?? track.mood ?? track.mood_text ?? '';
@@ -2920,7 +2921,7 @@ function addPublishedTrackToPlayer(track) {
     .map(value => value === 'bad' ? 'sad' : value);
   const index = songs.push({
     title: track.title,
-    artist: track.artist,
+    artist: displayOverride?.artist || track.artist,
     album: track.album || 'Thư viện SpotiSix',
     duration: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0,
     img: coverImg,
@@ -4662,16 +4663,40 @@ async function loadSpotifyLibrary() {
   }
 }
 
+const overriddenTrackTitles = new Set([
+  'binh yen',
+  'nhung loi hua bo quen',
+  'vi anh dau co biet',
+  'neu nhung tiec nuoi',
+  'la lung',
+]);
+
 function normalizeSpotifyTrack(track) {
   const images = track.album?.images || [];
+  const override = getTrackDisplayOverride(track.name);
   return {
     id: track.id,
     title: track.name,
-    artist: (track.artists || []).map(artist => artist.name).join(', '),
+    artist: override?.artist || (track.artists || []).map(artist => artist.name).join(', '),
     album: track.album?.name || '',
     duration: Math.floor(track.duration_ms / 1000),
-    img: images[0]?.url || images[1]?.url || images[2]?.url || 'album_lumina.jpg',
+    img: override?.img || images[0]?.url || images[1]?.url || images[2]?.url || 'album_lumina.jpg',
     url: track.external_urls?.spotify || `https://open.spotify.com/track/${encodeURIComponent(track.id)}`,
+  };
+}
+
+function getTrackDisplayOverride(title) {
+  const normalizedTitle = String(title || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!overriddenTrackTitles.has(normalizedTitle)) return null;
+  return {
+    artist: 'Vũ.',
+    img: './music/vu-bao-tang-cua-nuoi-tiec.jpeg',
   };
 }
 
