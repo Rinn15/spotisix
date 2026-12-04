@@ -576,7 +576,7 @@
       await logRecommendations('refresh', ranked, source);
       statusMessage = 'Danh sách gợi ý đã được làm mới.';
     } catch (error) {
-      console.warn('Không thể lưu nhật ký làm mới đề xuất lên Supabase.', error);
+      console.warn('Không thể lưu nhật ký làm mới đề xuất.', error);
       statusMessage = 'Đã làm mới danh sách, nhưng chưa lưu được nhật ký đề xuất.';
     } finally {
       refreshInProgress = false;
@@ -600,7 +600,7 @@
     try {
       await logRecommendations('impression', ranked, source);
     } catch (error) {
-      console.warn('Không thể lưu nhật ký hiển thị đề xuất lên Supabase.', error);
+      console.warn('Không thể lưu nhật ký hiển thị đề xuất.', error);
       statusMessage = 'Không thể lưu nhật ký đề xuất lên máy chủ.';
       if (source === 'home') render();
     }

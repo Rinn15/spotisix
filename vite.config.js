@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 const runtimeAssets = [
   'app.js',
   'lyrics.js',
-  'supabase-config.js',
+  'mongo-auth-config.js',
   'js/shared-playback-sync.js',
   'nearby.js',
   'shared-listening.js',

@@ -85,7 +85,7 @@ window.startNearbyDiscovery = async function startNearbyDiscovery() {
   }
   const supabase = window.getNearbySupabaseClient?.();
   if (!supabase) {
-    setStatus('Không thể kết nối dịch vụ online. Kiểm tra cấu hình Supabase và tải lại ứng dụng.');
+    setStatus('Tính năng người dùng online đang được chuyển sang MongoDB.');
     return;
   }
 

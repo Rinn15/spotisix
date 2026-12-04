@@ -40,30 +40,15 @@
         </div>
         <button id="auth-submit-btn" class="auth-submit-btn" type="submit">Đăng nhập</button>
       </form>
-      <section id="email-confirmation" class="email-confirmation hidden" aria-labelledby="email-confirmation-title">
-        <div class="email-confirmation-icon" aria-hidden="true">✉</div>
-        <h2 id="email-confirmation-title">Kiểm tra hộp thư</h2>
-        <p>Nhập email tài khoản để nhận liên kết xác nhận mới. Mở email mới nhất và nhấn xác nhận để kích hoạt tài khoản
-          SpotiSix.</p>
-        <label for="pending-confirm-email">Email tài khoản</label>
-        <input id="pending-confirm-email" type="email" autocomplete="email" placeholder="name@example.com" required />
-        <button id="resend-email-btn" class="auth-submit-btn" type="button" onclick="resendConfirmationEmail()">Gửi lại
-          email xác nhận</button>
-        <p id="resend-email-status" class="auth-status" role="status" aria-live="polite"></p>
-        <button class="auth-back-btn" type="button" onclick="returnToSignIn()">Quay lại đăng nhập</button>
-      </section>
       <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
       <button id="auth-demo-btn" class="auth-demo-btn" type="button" onclick="enterDemoMode()">Tiếp tục chế độ demo</button>
       <p id="auth-switch-prompt" class="auth-switch-prompt"><span id="auth-switch-copy">Chưa có tài khoản?</span>
         <button id="auth-switch-btn" type="button" onclick="toggleAuthMode()">Đăng ký</button>
       </p>
-      <p id="auth-setup-note" class="auth-setup-note">Cần cấu hình Supabase để bật đăng nhập an toàn: tạo project, bật
-        đăng ký email/mật khẩu, đặt Site URL/redirect URL cho tên miền triển khai, rồi điền Project URL và
-        Publishable/anon key vào <code>supabase-config.js</code>. Hãy triển khai qua HTTPS. Không đặt service-role key
-        trong ứng dụng trình duyệt.</p>
+      <p id="auth-setup-note" class="auth-setup-note">Cần cấu hình MongoDB auth API trên Render.
+        Không đặt connection string hoặc mật khẩu trong ứng dụng trình duyệt.</p>
     </div>
   </section>
-  <p id="auth-toast" class="auth-toast hidden" role="status" aria-live="polite"></p>
   <p class="app-toast hidden" id="app-toast" role="status" aria-live="polite"></p>
   <aside class="shared-listening-banner hidden" id="shared-listening-banner" role="status" aria-live="polite">
     <span id="shared-listening-label"></span>
@@ -1343,8 +1328,7 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="supabase-config.js" vite-ignore></script>
+  <script src="mongo-auth-config.js" vite-ignore></script>
   <script src="js/recommendation.js" vite-ignore></script>
   <script src="js/shared-playback-sync.js" vite-ignore></script>
   <script src="app.js" vite-ignore></script>
