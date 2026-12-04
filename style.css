@@ -2324,7 +2324,8 @@ input:focus-visible {
 .privacy-switch { width: 54px; height: 30px; flex-basis: 54px; margin: 6px 0; }
 .privacy-switch span { top: 4px; left: 4px; width: 20px; height: 20px; }
 .privacy-switch[aria-checked="true"] span { transform: translateX(24px); }
-.settings-content { max-width: 900px; padding-top: 26px; }
+.settings-content { width: 100%; max-width: none; padding: 0; }
+.settings-content-inner { width: 100%; max-width: 900px; margin: 0 auto; padding: 26px 0 32px; }
 .settings-section { padding: 17px 0; border-bottom: 1px solid rgba(255,255,255,.09); }
 .settings-section h2 { margin-bottom: 10px; font-size: 17px; text-align: left; }
 .setting-row { display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 18px; padding: 9px 0; }
@@ -2413,7 +2414,7 @@ input:focus-visible {
   .setting-row strong { font-size: 12px; }
   .setting-row p { max-width: 50vw; }
   .setting-select { width: 40%; min-width: 125px; }
-  .settings-content { padding-inline: 18px; }
+  .settings-content-inner { padding-inline: 18px; }
   .topbar-right { padding-right: 42px; }
   .account-view .topbar, #view-search .topbar { padding-right: 60px; }
 }
