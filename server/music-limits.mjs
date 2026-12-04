@@ -61,7 +61,7 @@ export function normalizeMusicTrack(body, uploaderId) {
   };
 }
 
-function normalizeMusicMoods(value) {
+export function normalizeMusicMoods(value) {
   const values = Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : [value];
   const moods = [];
   for (const value of values) {

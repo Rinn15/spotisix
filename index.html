@@ -227,6 +227,23 @@
       </div>
     </form>
   </dialog>
+  <dialog class="playlist-dialog" id="track-mood-dialog" aria-labelledby="track-mood-dialog-title">
+    <form id="track-mood-form" onsubmit="saveTrackMoods(event)">
+      <button class="dialog-close" type="button" onclick="closeTrackMoodDialog()" aria-label="Đóng">×</button>
+      <span class="eyebrow">SPOTISIX · MOOD</span>
+      <h2 id="track-mood-dialog-title">Chỉnh mood bài hát</h2>
+      <p id="track-mood-dialog-track"></p>
+      <fieldset class="community-mood-picker" aria-required="true">
+        <legend>Chọn một hoặc nhiều mood</legend>
+        <div id="track-mood-options" class="community-mood-options"></div>
+      </fieldset>
+      <p id="track-mood-status" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button type="button" class="dialog-cancel" onclick="closeTrackMoodDialog()">Hủy</button>
+        <button type="submit" class="dialog-submit">Lưu mood</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- ══════════════════════ SIDEBAR ══════════════════════ -->
   <aside class="sidebar" id="sidebar">
@@ -1330,6 +1347,12 @@
           d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
       </svg>
       <span class="context-menu-label" id="track-context-like-label">Yêu thích</span>
+    </div>
+    <div class="context-menu-item hidden" role="menuitem" data-action="track-edit-mood">
+      <svg class="context-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 3v18M3 12h18" />
+      </svg>
+      <span class="context-menu-label">Chỉnh mood</span>
     </div>
     <div class="context-menu-separator"></div>
     <div class="context-menu-item context-menu-danger" role="menuitem" data-action="track-remove">

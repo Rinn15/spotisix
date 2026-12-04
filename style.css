@@ -859,6 +859,15 @@ img { display: block; max-width: 100%; }
 .community-mood-option input:focus-visible + span { outline: 2px solid var(--sp-green); outline-offset: 2px; }
 .community-mood-help { margin-top: 8px; }
 .community-music-actions { display: flex; margin-top: 14px; }
+.track-mood-edit-btn {
+  align-self: center;
+  padding: 6px 10px;
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 16px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.track-mood-edit-btn:hover { border-color: var(--sp-green); color: var(--sp-green-light); }
 .community-upload-button {
   padding: 10px 16px;
   border-radius: 20px;

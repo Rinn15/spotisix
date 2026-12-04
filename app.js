@@ -666,22 +666,98 @@ function initializeMoodFeatures() {
 function renderCommunityMoodOptions() {
   const container = document.getElementById('community-mood-options');
   if (!container) return;
-  container.replaceChildren();
+  renderMoodCheckboxOptions(container, 'community-mood');
+}
 
+function renderMoodCheckboxOptions(container, name, selectedMoods = []) {
+  const selected = new Set(selectedMoods);
+  container.replaceChildren();
   moodDefinitions.forEach(mood => {
     const label = document.createElement('label');
     label.className = 'community-mood-option';
 
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.name = 'community-mood';
+    input.name = name;
     input.value = mood.id;
+    input.checked = selected.has(mood.id);
 
     const text = document.createElement('span');
     text.textContent = `${mood.emoji} ${mood.name}`;
     label.append(input, text);
     container.appendChild(label);
   });
+}
+
+let currentMoodEditSongIndex = null;
+
+function openTrackMoodDialog(songIndex) {
+  const song = songs[songIndex];
+  const session = getMongoSession();
+  if (!song?.publishedTrackId || !song.uploaderId || !session?.access_token
+    || !session.user?.id || String(song.uploaderId) !== String(session.user.id)) {
+    showAppToast('Chỉ có thể chỉnh mood cho bài bạn đã đăng lên SpotiSix.');
+    return;
+  }
+
+  currentMoodEditSongIndex = Number(songIndex);
+  document.getElementById('track-mood-dialog-track').textContent = `${song.title} · ${song.artist}`;
+  document.getElementById('track-mood-status').textContent = '';
+  renderMoodCheckboxOptions(
+    document.getElementById('track-mood-options'),
+    'track-edit-mood',
+    Array.isArray(song.moods) ? song.moods : (song.mood ? [song.mood] : []),
+  );
+  document.getElementById('track-mood-dialog').showModal();
+}
+
+function closeTrackMoodDialog() {
+  document.getElementById('track-mood-dialog').close();
+  currentMoodEditSongIndex = null;
+}
+
+async function saveTrackMoods(event) {
+  event.preventDefault();
+  const song = songs[currentMoodEditSongIndex];
+  const status = document.getElementById('track-mood-status');
+  const saveButton = document.querySelector('#track-mood-form button[type="submit"]');
+  const moods = [...document.querySelectorAll('#track-mood-options input:checked')]
+    .map(input => input.value);
+
+  if (!song?.publishedTrackId) {
+    status.textContent = 'Không tìm thấy bài hát cần chỉnh mood.';
+    return;
+  }
+  if (!moods.length) {
+    status.textContent = 'Chọn ít nhất một mood.';
+    return;
+  }
+
+  saveButton.disabled = true;
+  status.textContent = 'Đang lưu mood…';
+  try {
+    const payload = await mongoAuthRequest(
+      `/music/tracks/${encodeURIComponent(song.publishedTrackId)}/moods`,
+      { method: 'PATCH', body: JSON.stringify({ moods }) },
+    );
+    if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
+
+    song.moods = payload.track.moods;
+    song.mood = payload.track.mood;
+    moodRecommendationCache.clear();
+    closeTrackMoodDialog();
+    renderLocalLibraryTracks();
+    renderMoodRecommendations(activeMoodId);
+    if (typeof renderPlayerMoodRecs === 'function') renderPlayerMoodRecs(activeMoodId);
+    if (document.getElementById('view-mood')?.classList.contains('active')) renderMoodView();
+    renderHomeDynamicSections();
+    showAppToast('Đã cập nhật mood cho bài hát.');
+  } catch (error) {
+    status.textContent = error.message || 'Không thể cập nhật mood.';
+    showAppToast(status.textContent);
+  } finally {
+    saveButton.disabled = false;
+  }
 }
 
 
@@ -1873,6 +1949,14 @@ function openTrackContextMenu(e, songIndex, anchorElement = null) {
       removeLabel.textContent = 'Xóa khỏi playlist';
     }
   }
+  const editMoodItem = menu.querySelector('[data-action="track-edit-mood"]');
+  if (editMoodItem) {
+    const sessionUserId = getMongoSession()?.user?.id;
+    const canEditMood = song.publishedTrackId
+      && song.uploaderId
+      && String(song.uploaderId) === String(sessionUserId);
+    editMoodItem.classList.toggle('hidden', !canEditMood);
+  }
 
   menu.classList.remove('hidden');
 
@@ -1892,7 +1976,7 @@ function openTrackContextMenu(e, songIndex, anchorElement = null) {
   }
 
   const menuWidth = 220;
-  const menuHeight = 160;
+  const menuHeight = 205;
   if (left + menuWidth > window.innerWidth - 10) {
     left = window.innerWidth - menuWidth - 10;
   }
@@ -1926,6 +2010,9 @@ function handleTrackContextAction(action) {
       break;
     case 'track-like':
       toggleLike(null, songIndex);
+      break;
+    case 'track-edit-mood':
+      openTrackMoodDialog(songIndex);
       break;
     case 'track-remove':
       removeSongFromPlaylist(null, songIndex);
@@ -2422,6 +2509,7 @@ function filterLibraryItems(query) {
 function renderLocalLibraryTracks() {
   const container = document.getElementById('spotify-demo-library');
   container.replaceChildren();
+  const sessionUserId = getMongoSession()?.user?.id;
   songs.forEach((song, index) => {
     const row = document.createElement('div');
     row.className = 'track-item';
@@ -2447,6 +2535,19 @@ function renderLocalLibraryTracks() {
     duration.className = 'track-duration';
     duration.textContent = formatTime(song.duration);
     row.append(cover, details, duration);
+    if (song.publishedTrackId && song.uploaderId && sessionUserId
+      && String(song.uploaderId) === String(sessionUserId)) {
+      const editMoodButton = document.createElement('button');
+      editMoodButton.type = 'button';
+      editMoodButton.className = 'track-mood-edit-btn';
+      editMoodButton.textContent = 'Mood';
+      editMoodButton.setAttribute('aria-label', `Chỉnh mood cho ${song.title}`);
+      editMoodButton.addEventListener('click', event => {
+        event.stopPropagation();
+        openTrackMoodDialog(index);
+      });
+      row.appendChild(editMoodButton);
+    }
     container.appendChild(row);
   });
   filterLibraryItems(librarySearchQuery);
@@ -2963,6 +3064,7 @@ function addPublishedTrackToPlayer(track) {
     activity: track.activity || track.activity_text || null,
     genre: track.genre || null,
     tags: Array.isArray(track.tags) ? track.tags : [],
+    uploaderId: track.uploader_id || null,
     publishedTrackId: track.id,
   }) - 1;
   publishedTrackIndexes.set(track.id, index);

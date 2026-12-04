@@ -7,6 +7,7 @@ import {
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
   MAX_USER_MUSIC_BYTES,
+  normalizeMusicMoods,
   normalizeMusicTrack,
 } from './music-limits.mjs';
 const port = Number(process.env.PORT) || 3000;
@@ -56,7 +57,7 @@ const server = createServer(async (request, response) => {
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
   }
-  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
   response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -180,6 +181,47 @@ const server = createServer(async (request, response) => {
         .limit(query ? 30 : 100)
         .toArray();
       sendJson(response, 200, { tracks: tracks.map(toPublicTrack) });
+      return;
+    }
+
+    const moodUpdatePath = pathname.match(/^\/music\/tracks\/([0-9a-f-]{36})\/moods$/i);
+    if (moodUpdatePath && request.method === 'PATCH') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Đăng nhập để chỉnh mood bài hát.' });
+        return;
+      }
+
+      const body = await readJson(request);
+      let moods;
+      try {
+        if (!Array.isArray(body.moods)) throw new Error('Danh sách mood không hợp lệ.');
+        moods = normalizeMusicMoods(body.moods);
+        if (!moods.length) throw new Error('Chọn ít nhất một mood.');
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return;
+      }
+
+      const trackFilter = {
+        _id: moodUpdatePath[1],
+        uploader_id: session.user.id,
+        status: 'published',
+      };
+      const update = await publishedTracks.updateOne(trackFilter, {
+        $set: { moods, mood: moods[0] },
+      });
+      if (!update.matchedCount) {
+        sendJson(response, 404, { error: 'Không tìm thấy bài hát hoặc bạn không có quyền chỉnh mood.' });
+        return;
+      }
+
+      const track = await publishedTracks.findOne(trackFilter);
+      if (!track) {
+        sendJson(response, 404, { error: 'Bài hát không còn trong thư viện.' });
+        return;
+      }
+      sendJson(response, 200, { track: toPublicTrack(track) });
       return;
     }
 
