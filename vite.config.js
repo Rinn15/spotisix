@@ -6,6 +6,7 @@ const runtimeAssets = [
   'app.js',
   'lyrics.js',
   'mongo-auth-config.js',
+  'cloudflare-upload-config.js',
   'js/shared-playback-sync.js',
   'nearby.js',
   'shared-listening.js',

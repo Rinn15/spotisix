@@ -2597,16 +2597,8 @@ function renderLibraryAlbumsAndArtists() {
 }
 
 async function loadCommunityTracksOnStartup() {
-  if (!supabaseClient) return;
   try {
-    const { data: tracks, error } = await supabaseClient
-      .from('published_tracks')
-      .select('*')
-      .order('created_at', { ascending: false });
-    if (error) {
-      console.warn('Không thể nạp bài hát cộng đồng:', error.message);
-      return;
-    }
+    const { tracks } = await mongoAuthRequest('/music/tracks');
     if (Array.isArray(tracks) && tracks.length > 0) {
       tracks.forEach(track => {
         addPublishedTrackToPlayer(track);
@@ -2625,7 +2617,7 @@ async function loadCommunityTracksOnStartup() {
       if (typeof initPlayerMoodUI === 'function') initPlayerMoodUI();
     }
   } catch (err) {
-    console.warn('Lỗi khi nạp nhạc từ Supabase:', err);
+    console.warn('Không thể nạp nhạc cộng đồng:', err.message || err);
   }
 }
 
@@ -2771,29 +2763,18 @@ async function publishAudioFiles(fileList) {
   };
 
   const cloudflare = getCloudflareConfig();
-  const usingCloudflare = Boolean(cloudflare.enabled && cloudflare.uploadEndpoint && cloudflare.publicUrl);
-
-  let session = null;
-  if (supabaseClient) {
-    const { data: { session: supabaseSession }, error: sessionError } = await supabaseClient.auth.getSession();
-    if (sessionError) {
-      const message = `Không thể xác minh tài khoản: ${sessionError.message}`;
-      setUploadStatus(message, true);
-      showAppToast(message);
-      return;
-    }
-    session = supabaseSession;
+  const session = getMongoSession();
+  if (!session?.access_token || !session?.user?.id) {
+    const message = 'Bạn chưa đăng nhập. Hãy đăng nhập SpotiSix rồi chọn Đăng nhạc lên lần nữa.';
+    setUploadStatus(message, true);
+    showAppToast(message);
+    return;
   }
-
-  if (!session) {
-    const demoSession = getDemoSession();
-    if (!demoSession) {
-      const message = 'Bạn chưa đăng nhập. Hãy đăng nhập SpotiSix rồi chọn Đăng nhạc lên SpotiSix lần nữa.';
-      setUploadStatus(message, true);
-      showAppToast(message);
-      return;
-    }
-    session = demoSession;
+  if (!cloudflare.enabled || !cloudflare.uploadEndpoint || !cloudflare.publicUrl) {
+    const message = 'Tính năng đăng nhạc chưa được cấu hình. Vui lòng thử lại sau.';
+    setUploadStatus(message, true);
+    showAppToast(message);
+    return;
   }
 
   const validFiles = files.filter(file => file.type.startsWith('audio/'));
@@ -2804,110 +2785,39 @@ async function publishAudioFiles(fileList) {
     return;
   }
 
-  // Phiên demo không có JWT Supabase thật → mọi request storage sẽ chạy với role `anon`
-  // và bị chặn bởi RLS ("new row violates row-level security policy").
-  const isDemoAuthSession = Boolean(
-    session?.access_token === 'demo-access-token' ||
-    session?.token_type === 'demo' ||
-    session?.user?.email === demoAuthEmail ||
-    session?.user?.id === 'demo-user-id'
-  );
-  const hasRealSupabaseUserId = Boolean(
-    session?.user?.id && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(String(session.user.id))
-  );
-  const canUseSupabase = Boolean(supabaseClient && hasRealSupabaseUserId && !isDemoAuthSession);
-
   const uploadButton = document.getElementById('community-audio-upload-btn');
   if (uploadButton) uploadButton.disabled = true;
-  setUploadStatus(usingCloudflare
-    ? 'Đang tải nhạc lên Cloudflare R2…'
-    : canUseSupabase ? 'Đang tải nhạc lên thư viện công khai…' : 'Đang thêm nhạc vào trình phát (chế độ demo)…');
+  setUploadStatus('Đang tải nhạc lên thư viện công khai…');
+  let uploadedCount = 0;
   try {
     for (const file of validFiles) {
       if (file.size > 52428800) {
         throw new Error(`${file.name} vượt quá giới hạn 50 MB.`);
       }
       const safeName = file.name.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'audio';
-      const userId = session.user.id || session.user.email || 'anonymous';
-      const objectPath = `${userId}/${crypto.randomUUID()}-${safeName}`;
-
-      let uploaded = null;
-      if (usingCloudflare) {
-        uploaded = await uploadAudioToRemoteStorage(file, userId, safeName, session);
-      } else if (canUseSupabase) {
-        const { error: uploadError } = await supabaseClient.storage
-          .from('community-music')
-          .upload(objectPath, file, { contentType: file.type, cacheControl: '3600', upsert: false });
-        if (uploadError) {
-          const isRlsError = /row-level security/i.test(uploadError.message || '');
-          throw new Error(isRlsError
-            ? `Không thể tải ${file.name} lên: Supabase chặn bởi RLS. Hãy chạy migration supabase/migrations/20261012010000_community_music.sql trên project Supabase (SQL Editor) rồi đăng nhập lại.`
-            : `Không thể tải ${file.name} lên: ${uploadError.message}`);
-        }
-      } else {
-        // Chế độ demo / chưa có Supabase: phát trực tiếp từ tệp cục bộ trong phiên này.
-        uploaded = { objectKey: objectPath, publicUrl: URL.createObjectURL(file), storageMode: 'local' };
-      }
-
       const title = file.name.replace(/\.[^.]+$/, '').trim() || file.name;
       const durationSeconds = await resolveAudioDurationSeconds(file);
-      const searchText = normalizeSearchText(`${title} ${session.user.user_metadata?.display_name || session.user.email || ''}`);
-      const metadataInsert = {
-        uploader_id: session.user.id,
+      const track = await uploadAudioToRemoteStorage(file, safeName, session, {
         title,
-        artist: session.user.user_metadata?.display_name || session.user.email?.split('@')[0] || 'Người dùng SpotiSix',
-        album: 'Thư viện SpotiSix',
-        search_text: searchText,
-        object_path: uploaded?.objectKey || objectPath,
-        mime_type: file.type,
-        size_bytes: file.size,
-        duration_seconds: durationSeconds,
-        mood: document.getElementById('community-mood')?.value || null,
-        activity: document.getElementById('community-activity')?.value || null,
-      };
-
-      if (!canUseSupabase) {
-        const publicUrl = uploaded?.publicUrl || '';
-        addPublishedTrackToPlayer({
-          id: `${title}-${Date.now()}`,
-          title,
-          artist: metadataInsert.artist,
-          album: metadataInsert.album,
-          object_path: metadataInsert.object_path,
-          mood: metadataInsert.mood,
-          activity: metadataInsert.activity,
-          public_url: publicUrl,
-          duration_seconds: durationSeconds,
-        });
-        continue;
-      }
-
-      const { data: track, error: insertError } = await supabaseClient
-        .from('published_tracks')
-        .insert(metadataInsert)
-        .select('id, title, artist, album, object_path, mood, activity, created_at')
-        .single();
-      if (insertError) {
-        if (!usingCloudflare) {
-          const { error: cleanupError } = await supabaseClient.storage.from('community-music').remove([objectPath]);
-          if (cleanupError) console.error('Could not remove an audio upload after its metadata insert failed.', cleanupError);
-        }
-        throw new Error(`Không thể thêm ${file.name} vào thư viện trực tuyến: ${insertError.message}`);
-      }
+        durationSeconds,
+        mood: document.getElementById('community-mood')?.value || '',
+        activity: document.getElementById('community-activity')?.value || '',
+      });
       addPublishedTrackToPlayer(track);
+      uploadedCount++;
     }
     renderLocalLibraryTracks();
     renderHomeDynamicSections();
     renderLibraryAlbumsAndArtists();
-    const message = canUseSupabase || usingCloudflare
-      ? `Đã đăng ${validFiles.length} bài lên thư viện SpotiSix cho mọi người.`
-      : `Đã thêm ${validFiles.length} bài vào trình phát (chế độ demo — chỉ bạn thấy trong phiên này). Đăng nhập tài khoản Supabase thật để chia sẻ công khai.`;
+    const message = `Đã đăng ${validFiles.length} bài lên thư viện SpotiSix cho mọi người.`;
     setUploadStatus(message);
     showAppToast(message);
     const query = document.getElementById('search-input').value.trim();
     if (query) handleSearch(query);
   } catch (error) {
-    const message = error.message || 'Không thể đăng nhạc lên SpotiSix.';
+    const message = uploadedCount
+      ? `Đã đăng ${uploadedCount} bài; gặp lỗi ở bài tiếp theo: ${error.message || 'Không thể đăng nhạc.'}`
+      : error.message || 'Không thể đăng nhạc lên SpotiSix.';
     setUploadStatus(message, true);
     showAppToast(message);
   } finally {
@@ -2920,13 +2830,8 @@ function getCloudflareConfig() {
 }
 
 function getCloudflareUploadToken(session = null) {
-  const cloudflare = getCloudflareConfig();
   const sessionToken = session?.access_token || session?.session?.access_token;
-  if (sessionToken) return String(sessionToken);
-  if (typeof cloudflare.uploadToken === 'string' && cloudflare.uploadToken.trim()) {
-    return cloudflare.uploadToken.trim();
-  }
-  return '';
+  return sessionToken ? String(sessionToken) : '';
 }
 
 function resolvePublishedTrackAudioUrl(track) {
@@ -2943,47 +2848,32 @@ function resolvePublishedTrackAudioUrl(track) {
   return '';
 }
 
-async function uploadAudioToRemoteStorage(file, userId, safeName, session = null) {
+async function uploadAudioToRemoteStorage(file, safeName, session, metadata) {
   const cloudflare = getCloudflareConfig();
   if (cloudflare.enabled && cloudflare.uploadEndpoint && cloudflare.publicUrl) {
-    const objectKey = `${cloudflare.objectPrefix || 'community-music'}/${userId}/${crypto.randomUUID()}-${safeName}`;
     const formData = new FormData();
     formData.append('file', file, safeName);
-    formData.append('objectKey', objectKey);
+    formData.append('title', metadata.title);
+    formData.append('durationSeconds', String(metadata.durationSeconds));
+    formData.append('mood', metadata.mood);
+    formData.append('activity', metadata.activity);
 
     const authToken = getCloudflareUploadToken(session);
-    const headers = {};
-    if (authToken) {
-      headers.Authorization = `Bearer ${authToken}`;
-    }
+    if (!authToken) throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
 
     const response = await fetch(cloudflare.uploadEndpoint, {
       method: 'POST',
-      headers,
+      headers: { Authorization: `Bearer ${authToken}` },
       body: formData,
     });
     const payload = await response.json().catch(() => ({}));
 
-    if (!response.ok || !payload.publicUrl) {
-      const message = payload.error || 'Không thể tải nhạc lên Cloudflare R2. Kiểm tra worker upload đã được cấu hình đúng.';
-      if (!authToken && response.status === 401) {
-        throw new Error('Cloudflare worker yêu cầu bearer token. Hãy đăng nhập lại hoặc cấu hình uploadToken trong config.');
-      }
-      throw new Error(message);
+    if (!response.ok || !payload.track) {
+      throw new Error(payload.error || 'Không thể tải nhạc lên Cloudflare R2. Kiểm tra cấu hình upload.');
     }
-
-    return {
-      objectKey,
-      publicUrl: payload.publicUrl,
-      storageMode: 'cloudflare',
-    };
+    return payload.track;
   }
-
-  return {
-    objectKey: '',
-    publicUrl: '',
-    storageMode: 'supabase',
-  };
+  throw new Error('Tính năng đăng nhạc chưa được cấu hình.');
 }
 
 async function resolveAudioDurationSeconds(source) {
@@ -3170,6 +3060,14 @@ function getMongoSessionToken() {
   }
 }
 
+function getMongoSession() {
+  try {
+    return JSON.parse(localStorage.getItem(mongoSessionStorageKey) || 'null');
+  } catch {
+    return null;
+  }
+}
+
 async function mongoAuthRequest(path, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('Content-Type', 'application/json');
@@ -3229,9 +3127,12 @@ function setAuthSession(session) {
   window.getSpotiSixUserKey = () => session?.user?.id || '';
   const uploadStatus = document.getElementById('community-upload-status');
   if (uploadStatus && !uploadStatus.classList.contains('is-error')) {
-    uploadStatus.textContent = authenticated
-      ? 'Bạn đã đăng nhập. Chọn tệp âm thanh để đăng công khai.'
-      : 'Đăng nhập SpotiSix trước khi đăng nhạc công khai.';
+    const cloudflare = getCloudflareConfig();
+    uploadStatus.textContent = !cloudflare.enabled || !cloudflare.uploadEndpoint || !cloudflare.publicUrl
+      ? 'Đăng nhạc công khai hiện chưa được cấu hình.'
+      : authenticated
+        ? 'Giới hạn miễn phí: 50 MB/tệp, 500 MB/tài khoản, 5 bài/ngày; thư viện dừng nhận nhạc khi đạt 5 GiB.'
+        : 'Đăng nhập SpotiSix trước khi đăng nhạc công khai.';
   }
   const nearbyName = session?.user?.user_metadata?.display_name || session?.user?.email?.split('@')[0] || '';
   window.setNearbyIdentity?.(nearbyName);
@@ -4509,7 +4410,6 @@ async function getSongsByMoodActivity(mood = null, activity = null) {
 }
 
 async function searchPublishedTracks(query, requestId, rawQuery = '') {
-  if (!supabaseClient) return;
   const results = document.getElementById('search-results');
   const section = document.createElement('section');
   section.className = 'community-search-results';
@@ -4520,15 +4420,8 @@ async function searchPublishedTracks(query, requestId, rawQuery = '') {
   results.appendChild(section);
 
   try {
-    const escapedQuery = query.replace(/[\\%_]/g, '\\$&');
-    const { data: tracks, error } = await supabaseClient
-      .from('published_tracks')
-      .select('id, title, artist, album, object_path')
-      .ilike('search_text', `%${escapedQuery}%`)
-      .order('created_at', { ascending: false })
-      .limit(30);
+    const { tracks } = await mongoAuthRequest(`/music/tracks?q=${encodeURIComponent(query)}`);
     if (requestId !== spotifySearchRequestId) return;
-    if (error) throw error;
 
     if (!tracks.length) {
       const empty = document.createElement('p');
@@ -4566,7 +4459,7 @@ async function searchPublishedTracks(query, requestId, rawQuery = '') {
     if (requestId !== spotifySearchRequestId) return;
     const message = document.createElement('p');
     message.className = 'spotify-empty-state is-error';
-    message.textContent = `Không thể tìm trong thư viện trực tuyến: ${error.message || 'Lỗi kết nối Supabase.'}`;
+    message.textContent = `Không thể tìm trong thư viện trực tuyến: ${error.message || 'Lỗi kết nối máy chủ.'}`;
     section.appendChild(message);
   }
 }

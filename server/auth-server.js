@@ -1,7 +1,13 @@
 import { createServer } from 'node:http';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { MongoClient } from 'mongodb';
 import { hashPassword, verifyPassword } from './passwords.mjs';
+import {
+  MAX_GLOBAL_MUSIC_BYTES,
+  MAX_DAILY_MUSIC_UPLOADS,
+  MAX_USER_MUSIC_BYTES,
+  normalizeMusicTrack,
+} from './music-limits.mjs';
 const port = Number(process.env.PORT) || 3000;
 const databaseName = process.env.MONGODB_DATABASE || 'spotisix';
 const allowedOrigins = new Set(
@@ -22,12 +28,20 @@ const client = new MongoClient(mongoUri);
 const database = client.db(databaseName);
 const users = database.collection('users');
 const sessions = database.collection('sessions');
+const publishedTracks = database.collection('published_tracks');
+const musicUsage = database.collection('music_usage');
+const musicUploadAttempts = database.collection('music_upload_attempts');
+const musicUploadSecret = process.env.MUSIC_UPLOAD_SECRET || '';
 
 await client.connect();
 await Promise.all([
   users.createIndex({ email: 1 }, { unique: true }),
   sessions.createIndex({ tokenHash: 1 }, { unique: true }),
   sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+  publishedTracks.createIndex({ created_at: -1 }),
+  publishedTracks.createIndex({ uploader_id: 1, created_at: -1 }),
+  musicUsage.updateOne({ _id: 'global' }, { $setOnInsert: { usedBytes: 0 } }, { upsert: true }),
+  musicUploadAttempts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
 ]);
 await ensureAdmin();
 
@@ -129,6 +143,165 @@ const server = createServer(async (request, response) => {
     if (pathname === '/auth/session' && request.method === 'GET') {
       const session = await getSession(request);
       sendJson(response, 200, { session });
+      return;
+    }
+
+    if (pathname === '/music/tracks' && request.method === 'GET') {
+      const url = new URL(request.url || '/', 'http://localhost');
+      const query = url.searchParams.get('q')?.trim() || '';
+      const filter = { status: 'published' };
+      if (query) {
+        const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 100);
+        filter.$or = [
+          { title: { $regex: escapedQuery, $options: 'i' } },
+          { artist: { $regex: escapedQuery, $options: 'i' } },
+        ];
+      }
+      const tracks = await publishedTracks
+        .find(filter, {
+          projection: {
+            _id: 1,
+            uploader_id: 1,
+            title: 1,
+            artist: 1,
+            album: 1,
+            object_path: 1,
+            mime_type: 1,
+            size_bytes: 1,
+            duration_seconds: 1,
+            mood: 1,
+            activity: 1,
+            created_at: 1,
+          },
+        })
+        .sort({ created_at: -1 })
+        .limit(query ? 30 : 100)
+        .toArray();
+      sendJson(response, 200, { tracks: tracks.map(toPublicTrack) });
+      return;
+    }
+
+    if (pathname === '/music/tracks' && request.method === 'POST') {
+      if (!musicUploadSecret) {
+        sendJson(response, 503, { error: 'Đăng nhạc chưa được cấu hình trên máy chủ.' });
+        return;
+      }
+      if (!hasValidUploadSecret(request)) {
+        sendJson(response, 401, { error: 'Không được phép đăng nhạc.' });
+        return;
+      }
+
+      const body = await readJson(request);
+      const uploaderId = String(body.uploaderId || '');
+      const session = await getSession(request);
+      if (!session || session.user.id !== uploaderId) {
+        sendJson(response, 401, { error: 'Phiên đăng nhập không hợp lệ.' });
+        return;
+      }
+      let trackData;
+      try {
+        trackData = normalizeMusicTrack(body, uploaderId);
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return;
+      }
+      const globalReserved = await reserveMusicUsage('global', trackData.sizeBytes, MAX_GLOBAL_MUSIC_BYTES);
+      if (!globalReserved) {
+        sendJson(response, 507, { error: 'Đã đạt giới hạn lưu trữ miễn phí của thư viện. Hiện không thể nhận thêm nhạc.' });
+        return;
+      }
+
+      const userUsageId = `user:${uploaderId}`;
+      let userReserved;
+      try {
+        userReserved = await reserveMusicUsage(userUsageId, trackData.sizeBytes, MAX_USER_MUSIC_BYTES);
+      } catch (error) {
+        await musicUsage.updateOne({ _id: 'global' }, { $inc: { usedBytes: -trackData.sizeBytes } });
+        throw error;
+      }
+      if (!userReserved) {
+        await musicUsage.updateOne({ _id: 'global' }, { $inc: { usedBytes: -trackData.sizeBytes } });
+        sendJson(response, 413, {
+          error: `Tài khoản đã đạt giới hạn lưu trữ nhạc ${Math.floor(MAX_USER_MUSIC_BYTES / 1024 / 1024)} MB.`,
+        });
+        return;
+      }
+
+      const track = {
+        _id: randomUUID(),
+        uploader_id: uploaderId,
+        title: trackData.title,
+        artist: trackData.artist,
+        album: 'Thư viện SpotiSix',
+        search_text: normalizeSearchText(`${trackData.title} ${trackData.artist}`),
+        object_path: trackData.objectPath,
+        mime_type: trackData.mimeType,
+        size_bytes: trackData.sizeBytes,
+        duration_seconds: trackData.durationSeconds,
+        mood: trackData.mood,
+        activity: trackData.activity,
+        status: 'published',
+        created_at: new Date(),
+      };
+      try {
+        await publishedTracks.insertOne(track);
+      } catch (error) {
+        await Promise.all([
+          musicUsage.updateOne({ _id: 'global' }, { $inc: { usedBytes: -trackData.sizeBytes } }),
+          musicUsage.updateOne({ _id: userUsageId }, { $inc: { usedBytes: -trackData.sizeBytes } }),
+        ]);
+        throw error;
+      }
+      sendJson(response, 201, { track: toPublicTrack(track) });
+      return;
+    }
+
+    if (pathname === '/music/uploads/check' && request.method === 'POST') {
+      if (!musicUploadSecret) {
+        sendJson(response, 503, { error: 'Đăng nhạc chưa được cấu hình trên máy chủ.' });
+        return;
+      }
+      if (!hasValidUploadSecret(request)) {
+        sendJson(response, 401, { error: 'Không được phép đăng nhạc.' });
+        return;
+      }
+      const body = await readJson(request);
+      const uploaderId = String(body.uploaderId || '');
+      const session = await getSession(request);
+      if (!session || session.user.id !== uploaderId) {
+        sendJson(response, 401, { error: 'Phiên đăng nhập không hợp lệ.' });
+        return;
+      }
+      const sizeBytes = Number(body.sizeBytes);
+      if (!uploaderId || uploaderId.length > 128 || /[/\\\s]/.test(uploaderId)) {
+        sendJson(response, 400, { error: 'Tài khoản đăng nhạc không hợp lệ.' });
+        return;
+      }
+      if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
+        sendJson(response, 400, { error: 'Kích thước tệp không hợp lệ.' });
+        return;
+      }
+      if (sizeBytes > MAX_MUSIC_FILE_BYTES) {
+        sendJson(response, 413, { error: `Mỗi tệp tối đa ${Math.floor(MAX_MUSIC_FILE_BYTES / 1024 / 1024)} MB.` });
+        return;
+      }
+      const globalUsed = (await musicUsage.findOne({ _id: 'global' }))?.usedBytes || 0;
+      if (globalUsed + sizeBytes > MAX_GLOBAL_MUSIC_BYTES) {
+        sendJson(response, 507, { error: 'Đã đạt giới hạn lưu trữ miễn phí của thư viện. Hiện không thể nhận thêm nhạc.' });
+        return;
+      }
+      const userUsed = (await musicUsage.findOne({ _id: `user:${uploaderId}` }))?.usedBytes || 0;
+      if (userUsed + sizeBytes > MAX_USER_MUSIC_BYTES) {
+        sendJson(response, 413, {
+          error: `Tài khoản đã đạt giới hạn lưu trữ nhạc ${Math.floor(MAX_USER_MUSIC_BYTES / 1024 / 1024)} MB.`,
+        });
+        return;
+      }
+      if (!(await reserveDailyUpload(uploaderId))) {
+        sendJson(response, 429, { error: `Mỗi tài khoản được đăng tối đa ${MAX_DAILY_MUSIC_UPLOADS} bài mỗi ngày.` });
+        return;
+      }
+      sendJson(response, 200, { ok: true });
       return;
     }
 
@@ -260,6 +433,68 @@ function bearerToken(request) {
 
 function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
+}
+
+function hasValidUploadSecret(request) {
+  const provided = request.headers['x-music-upload-secret'];
+  if (typeof provided !== 'string') return false;
+  const expectedHash = createHash('sha256').update(musicUploadSecret).digest();
+  const providedHash = createHash('sha256').update(provided).digest();
+  return timingSafeEqual(expectedHash, providedHash);
+}
+
+async function reserveMusicUsage(id, sizeBytes, limitBytes) {
+  try {
+    await musicUsage.updateOne({ _id: id }, { $setOnInsert: { usedBytes: 0 } }, { upsert: true });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+  }
+  const result = await musicUsage.updateOne(
+    { _id: id, usedBytes: { $lte: limitBytes - sizeBytes } },
+    { $inc: { usedBytes: sizeBytes } },
+  );
+  return result.modifiedCount === 1;
+}
+
+async function reserveDailyUpload(userId) {
+  const now = new Date();
+  const date = now.toISOString().slice(0, 10);
+  const id = `daily:${date}:${userId}`;
+  try {
+    await musicUploadAttempts.updateOne(
+      { _id: id },
+      { $setOnInsert: { count: 0, expiresAt: new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000) } },
+      { upsert: true },
+    );
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+  }
+  const result = await musicUploadAttempts.updateOne(
+    { _id: id, count: { $lt: MAX_DAILY_MUSIC_UPLOADS } },
+    { $inc: { count: 1 } },
+  );
+  return result.modifiedCount === 1;
+}
+
+function toPublicTrack(track) {
+  return {
+    id: track._id,
+    uploader_id: track.uploader_id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    object_path: track.object_path,
+    mime_type: track.mime_type,
+    size_bytes: track.size_bytes,
+    duration_seconds: track.duration_seconds,
+    mood: track.mood,
+    activity: track.activity,
+    created_at: track.created_at,
+  };
+}
+
+function normalizeSearchText(value) {
+  return String(value || '').trim().toLowerCase().slice(0, 256);
 }
 
 function normalizeEmail(value) {

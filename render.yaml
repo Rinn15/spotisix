@@ -19,3 +19,13 @@ services:
         sync: false
       - key: CORS_ORIGINS
         value: https://rinn15.github.io
+      - key: MUSIC_UPLOAD_SECRET
+        sync: false
+      - key: MAX_MUSIC_FILE_BYTES
+        value: 52428800
+      - key: MAX_USER_MUSIC_BYTES
+        value: 524288000
+      - key: MAX_GLOBAL_MUSIC_BYTES
+        value: 5368709120
+      - key: MAX_DAILY_MUSIC_UPLOADS
+        value: 5
