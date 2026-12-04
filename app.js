@@ -689,13 +689,26 @@ function renderMoodCheckboxOptions(container, name, selectedMoods = []) {
   });
 }
 
+function isOwnPublishedTrack(song, session = getMongoSession()) {
+  return Boolean(song?.publishedTrackId && song.uploaderId && session?.user?.id
+    && String(song.uploaderId) === String(session.user.id));
+}
+
+function getTrackMoodIds(song) {
+  const values = Array.isArray(song?.moods) ? [...song.moods] : [];
+  if (song?.mood) values.push(song.mood);
+  return [...new Set(values.map(value => {
+    const id = String(value || '').trim().toLowerCase();
+    return id === 'bad' ? 'sad' : id;
+  }).filter(Boolean))];
+}
+
 let currentMoodEditSongIndex = null;
 
 function openTrackMoodDialog(songIndex) {
   const song = songs[songIndex];
   const session = getMongoSession();
-  if (!song?.publishedTrackId || !song.uploaderId || !session?.access_token
-    || !session.user?.id || String(song.uploaderId) !== String(session.user.id)) {
+  if (!isOwnPublishedTrack(song, session) || !session?.access_token) {
     showAppToast('Chỉ có thể chỉnh mood cho bài bạn đã đăng lên SpotiSix.');
     return;
   }
@@ -764,6 +777,40 @@ function refreshMoodDisplays() {
   renderHomeDynamicSections();
 }
 
+async function removeTrackFromMood(event, songIndex, moodId) {
+  event?.stopPropagation();
+  const song = songs[songIndex];
+  const mood = moodDefinitions.find(item => item.id === moodId);
+  const session = getMongoSession();
+  if (!mood || !session?.access_token || !isOwnPublishedTrack(song, session)) {
+    showAppToast('Chỉ có thể xóa mood của bài bạn đã đăng lên SpotiSix.');
+    return;
+  }
+
+  const currentMoods = getTrackMoodIds(song);
+  const remainingMoods = currentMoods.filter(id => id !== mood.id);
+  if (remainingMoods.length === currentMoods.length) return;
+
+  const button = event?.currentTarget;
+  if (button) button.disabled = true;
+  try {
+    const payload = await mongoAuthRequest(
+      `/music/tracks/${encodeURIComponent(song.publishedTrackId)}/moods`,
+      { method: 'PATCH', body: JSON.stringify({ moods: remainingMoods }) },
+    );
+    if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
+
+    song.moods = payload.track.moods || [];
+    song.mood = payload.track.mood || null;
+    refreshMoodDisplays();
+    showAppToast(`Đã xóa “${song.title}” khỏi mood ${mood.name}.`);
+  } catch (error) {
+    showAppToast(error.message || 'Không thể xóa bài hát khỏi mood.');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 let currentMoodAddId = null;
 
 function openAddTrackToMoodDialog(moodId) {
@@ -789,11 +836,8 @@ function openAddTrackToMoodDialog(moodId) {
   const candidates = songs
     .map((song, index) => ({ song, index }))
     .filter(({ song }) => {
-      if (!song?.publishedTrackId || !song.uploaderId
-        || String(song.uploaderId) !== String(session.user.id)) return false;
-      const songMoods = Array.isArray(song.moods) ? [...song.moods] : [];
-      if (song.mood) songMoods.push(song.mood);
-      return !songMoods.some(value => normalizeMoodId(value) === mood.id);
+      if (!isOwnPublishedTrack(song, session)) return false;
+      return !getTrackMoodIds(song).some(value => normalizeMoodId(value) === mood.id);
     });
 
   if (!candidates.length) {
@@ -832,19 +876,12 @@ async function addSelectedTrackToMood(event) {
   const song = songs[songIndex];
   const session = getMongoSession();
 
-  if (!mood || !song?.publishedTrackId || !session?.access_token || !session.user?.id
-    || !song.uploaderId || String(song.uploaderId) !== String(session.user.id)) {
+  if (!mood || !session?.access_token || !isOwnPublishedTrack(song, session)) {
     status.textContent = 'Không tìm thấy bài hát hợp lệ trong tài khoản của bạn.';
     return;
   }
 
-  const moods = [...new Set([
-    ...(Array.isArray(song.moods) ? song.moods : []),
-    song.mood,
-  ].filter(Boolean).map(value => {
-    const id = String(value).trim().toLowerCase();
-    return id === 'bad' ? 'sad' : id;
-  }))];
+  const moods = getTrackMoodIds(song);
   if (!moods.includes(mood.id)) moods.push(mood.id);
 
   saveButton.disabled = true;
@@ -1204,6 +1241,7 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
     if (!song) return;
     const isPlayingThis = songIdx === state.currentSong && state.isPlaying;
     const isLiked = state.likedSongs.has(songIdx);
+    const canRemoveFromMood = isOwnPublishedTrack(song);
     const row = document.createElement('div');
     row.className = `track-item mood-track-row ${songIdx === state.currentSong ? 'playing' : ''}`;
     row.dataset.songIndex = String(songIdx);
@@ -1240,6 +1278,9 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
         <button class="mood-queue-btn" type="button" onclick="addToQueue(event, ${songIdx})" aria-label="Thêm vào hàng chờ" title="Thêm vào danh sách chờ">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         </button>
+        ${canRemoveFromMood ? `<button class="mood-remove-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${mood.id}')" aria-label="Xóa khỏi mood ${mood.name}" title="Xóa bài hát khỏi mood ${mood.name}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+        </button>` : ''}
       </div>
     `;
 
@@ -1407,6 +1448,7 @@ function renderMoodView() {
       if (!song) return '';
       const isPlayingThis = songIdx === state.currentSong && state.isPlaying;
       const isLiked = state.likedSongs.has(songIdx);
+      const canRemoveFromMood = isOwnPublishedTrack(song);
       return `
               <div class="track-item mood-track-row ${songIdx === state.currentSong ? 'playing' : ''}" data-song-index="${songIdx}" onclick="playSong(${songIdx})">
                 <div class="col-num">
@@ -1435,6 +1477,9 @@ function renderMoodView() {
                   <button class="mood-queue-btn" type="button" onclick="addToQueue(event, ${songIdx})" aria-label="Thêm vào hàng chờ">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
                   </button>
+                  ${canRemoveFromMood ? `<button class="mood-remove-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${activeMood.id}')" aria-label="Xóa khỏi mood ${activeMood.name}" title="Xóa bài hát khỏi mood ${activeMood.name}">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+                  </button>` : ''}
                 </div>
               </div>
             `;

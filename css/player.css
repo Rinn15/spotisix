@@ -740,7 +740,8 @@
 }
 
 .mpr-like-btn,
-.mpr-queue-btn {
+.mpr-queue-btn,
+.mpr-remove-mood-btn {
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -759,6 +760,11 @@
 .mpr-queue-btn:hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.08);
+}
+
+.mpr-remove-mood-btn:hover {
+  color: #ff7272;
+  background: rgba(255, 114, 114, 0.12);
 }
 
 .mpr-like-btn.liked {

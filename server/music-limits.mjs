@@ -72,6 +72,11 @@ export function normalizeMusicMoods(value) {
   return moods;
 }
 
+export function normalizeMusicMoodUpdate(value) {
+  if (!Array.isArray(value)) throw new Error('Danh sách mood không hợp lệ.');
+  return normalizeMusicMoods(value);
+}
+
 function normalizeTag(value) {
   const tag = String(value || '').trim();
   return tag && tag.length <= 80 ? tag : null;

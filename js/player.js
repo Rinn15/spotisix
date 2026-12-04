@@ -207,6 +207,7 @@ function renderPlayerMoodRecs(moodId) {
     if (!song) return;
     const isPlayingThis = songIdx === currentState.currentSong && currentState.isPlaying;
     const isLiked = currentState.likedSongs?.has?.(songIdx);
+    const canRemoveFromMood = typeof isOwnPublishedTrack === 'function' && isOwnPublishedTrack(song);
 
     const row = document.createElement('div');
     row.className = `mpr-track-row${songIdx === currentState.currentSong ? ' playing' : ''}`;
@@ -246,6 +247,9 @@ function renderPlayerMoodRecs(moodId) {
         <button class="mpr-queue-btn" type="button" onclick="playerAddToQueue(event, ${songIdx})" aria-label="Thêm vào hàng chờ">
           <i class="fa-solid fa-plus"></i>
         </button>
+        ${canRemoveFromMood ? `<button class="mpr-remove-mood-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${mood.id}')" aria-label="Xóa khỏi mood ${mood.name}" title="Xóa bài hát khỏi mood ${mood.name}">
+          <i class="fa-solid fa-minus"></i>
+        </button>` : ''}
       </div>
     `;
 

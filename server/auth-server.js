@@ -7,7 +7,7 @@ import {
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
   MAX_USER_MUSIC_BYTES,
-  normalizeMusicMoods,
+  normalizeMusicMoodUpdate,
   normalizeMusicTrack,
 } from './music-limits.mjs';
 const port = Number(process.env.PORT) || 3000;
@@ -195,9 +195,7 @@ const server = createServer(async (request, response) => {
       const body = await readJson(request);
       let moods;
       try {
-        if (!Array.isArray(body.moods)) throw new Error('Danh sách mood không hợp lệ.');
-        moods = normalizeMusicMoods(body.moods);
-        if (!moods.length) throw new Error('Chọn ít nhất một mood.');
+        moods = normalizeMusicMoodUpdate(body.moods);
       } catch (error) {
         sendJson(response, 400, { error: error.message });
         return;
@@ -208,9 +206,10 @@ const server = createServer(async (request, response) => {
         uploader_id: session.user.id,
         status: 'published',
       };
-      const update = await publishedTracks.updateOne(trackFilter, {
-        $set: { moods, mood: moods[0] },
-      });
+      const updateDocument = { $set: { moods } };
+      if (moods.length) updateDocument.$set.mood = moods[0];
+      else updateDocument.$unset = { mood: '' };
+      const update = await publishedTracks.updateOne(trackFilter, updateDocument);
       if (!update.matchedCount) {
         sendJson(response, 404, { error: 'Không tìm thấy bài hát hoặc bạn không có quyền chỉnh mood.' });
         return;

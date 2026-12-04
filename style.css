@@ -4008,7 +4008,7 @@ body.queue-hidden .queue-panel { display: none; }
 
 .mood-table-head {
   display: grid;
-  grid-template-columns: 44px 3fr 2fr 1.4fr 70px 75px;
+  grid-template-columns: 44px 3fr 2fr 1.4fr 70px 104px;
   gap: 12px;
   padding: 8px 12px;
   font-size: 11px;
@@ -4022,7 +4022,7 @@ body.queue-hidden .queue-panel { display: none; }
 
 .mood-track-row {
   display: grid;
-  grid-template-columns: 44px 3fr 2fr 1.4fr 70px 75px;
+  grid-template-columns: 44px 3fr 2fr 1.4fr 70px 104px;
   gap: 12px;
   align-items: center;
   padding: 10px 12px;
@@ -4187,7 +4187,8 @@ body.queue-hidden .queue-panel { display: none; }
 }
 
 .mood-like-btn,
-.mood-queue-btn {
+.mood-queue-btn,
+.mood-remove-btn {
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -4202,7 +4203,8 @@ body.queue-hidden .queue-panel { display: none; }
 }
 
 .mood-like-btn svg,
-.mood-queue-btn svg {
+.mood-queue-btn svg,
+.mood-remove-btn svg {
   width: 16px;
   height: 16px;
 }
@@ -4211,6 +4213,12 @@ body.queue-hidden .queue-panel { display: none; }
 .mood-queue-btn:hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.12);
+  transform: scale(1.1);
+}
+
+.mood-remove-btn:hover {
+  color: #ff7272;
+  background: rgba(255, 114, 114, 0.12);
   transform: scale(1.1);
 }
 
@@ -4320,7 +4328,7 @@ body.queue-hidden .queue-panel { display: none; }
 @media (max-width: 900px) {
   .mood-table-head,
   .mood-track-row {
-    grid-template-columns: 36px 3fr 1.5fr 65px 70px;
+    grid-template-columns: 36px 3fr 1.5fr 65px 104px;
   }
   .col-vibe {
     display: none;
@@ -4539,13 +4547,13 @@ body.queue-hidden .queue-panel { display: none; }
 /* Fix Mood Playlist table grid columns so song title & album align correctly */
 .mpr-track-row {
   display: grid !important;
-  grid-template-columns: 44px 2fr 1.2fr 100px 80px 70px !important;
+  grid-template-columns: 44px 2fr 1.2fr 100px 80px 104px !important;
   gap: 8px !important;
   align-items: center !important;
 }
 .mpr-table-head {
   display: grid !important;
-  grid-template-columns: 44px 2fr 1.2fr 100px 80px 70px !important;
+  grid-template-columns: 44px 2fr 1.2fr 100px 80px 104px !important;
   gap: 8px !important;
 }
 .mpr-track-num-cell {
@@ -4556,7 +4564,7 @@ body.queue-hidden .queue-panel { display: none; }
 }
 .mood-track-row {
   display: grid !important;
-  grid-template-columns: 44px 3fr 2fr 1.4fr 70px 75px !important;
+  grid-template-columns: 44px 3fr 2fr 1.4fr 70px 104px !important;
   gap: 12px !important;
   align-items: center !important;
 }

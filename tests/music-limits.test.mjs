@@ -6,6 +6,7 @@ import {
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
   MAX_USER_MUSIC_BYTES,
+  normalizeMusicMoodUpdate,
   normalizeMusicTrack,
 } from '../server/music-limits.mjs';
 
@@ -54,6 +55,13 @@ test('normalizes legacy single mood and rejects unsupported mood ids', () => {
   };
   assert.deepEqual(normalizeMusicTrack(input, 'user-1').moods, ['sad']);
   assert.throws(() => normalizeMusicTrack({ ...input, mood: 'calm' }, 'user-1'), /Mood/);
+});
+
+test('allows an empty mood update but still validates mood ids and input shape', () => {
+  assert.deepEqual(normalizeMusicMoodUpdate([]), []);
+  assert.deepEqual(normalizeMusicMoodUpdate([' CHILL ']), ['chill']);
+  assert.throws(() => normalizeMusicMoodUpdate('chill'), /Danh sách mood/);
+  assert.throws(() => normalizeMusicMoodUpdate(['calm']), /Mood/);
 });
 
 test('requires at least one mood for public uploads', () => {
