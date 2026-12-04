@@ -244,6 +244,21 @@
       </div>
     </form>
   </dialog>
+  <dialog class="playlist-dialog" id="mood-add-track-dialog" aria-labelledby="mood-add-track-title">
+    <form id="mood-add-track-form" onsubmit="addSelectedTrackToMood(event)">
+      <button class="dialog-close" type="button" onclick="closeAddTrackToMoodDialog()" aria-label="Đóng">×</button>
+      <span class="eyebrow">SPOTISIX · MOOD</span>
+      <h2 id="mood-add-track-title">Thêm bài hát vào mood</h2>
+      <p>Chọn một bài hát bạn đã đăng. Các mood hiện có của bài hát sẽ được giữ nguyên.</p>
+      <label for="mood-add-track-select">Bài hát của bạn</label>
+      <select id="mood-add-track-select" required></select>
+      <p id="mood-add-track-status" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button type="button" class="dialog-cancel" onclick="closeAddTrackToMoodDialog()">Hủy</button>
+        <button type="submit" class="dialog-submit">Thêm vào mood</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- ══════════════════════ SIDEBAR ══════════════════════ -->
   <aside class="sidebar" id="sidebar">

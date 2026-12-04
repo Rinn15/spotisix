@@ -744,16 +744,125 @@ async function saveTrackMoods(event) {
 
     song.moods = payload.track.moods;
     song.mood = payload.track.mood;
-    moodRecommendationCache.clear();
     closeTrackMoodDialog();
-    renderLocalLibraryTracks();
-    renderMoodRecommendations(activeMoodId);
-    if (typeof renderPlayerMoodRecs === 'function') renderPlayerMoodRecs(activeMoodId);
-    if (document.getElementById('view-mood')?.classList.contains('active')) renderMoodView();
-    renderHomeDynamicSections();
+    refreshMoodDisplays();
     showAppToast('Đã cập nhật mood cho bài hát.');
   } catch (error) {
     status.textContent = error.message || 'Không thể cập nhật mood.';
+    showAppToast(status.textContent);
+  } finally {
+    saveButton.disabled = false;
+  }
+}
+
+function refreshMoodDisplays() {
+  moodRecommendationCache.clear();
+  renderLocalLibraryTracks();
+  renderMoodRecommendations(activeMoodId);
+  if (typeof renderPlayerMoodRecs === 'function') renderPlayerMoodRecs(activeMoodId);
+  if (document.getElementById('view-mood')?.classList.contains('active')) renderMoodView();
+  renderHomeDynamicSections();
+}
+
+let currentMoodAddId = null;
+
+function openAddTrackToMoodDialog(moodId) {
+  const mood = moodDefinitions.find(item => item.id === moodId);
+  const session = getMongoSession();
+  if (!mood) return;
+  if (!session?.access_token || !session.user?.id) {
+    showAppToast('Đăng nhập để thêm bài hát của bạn vào mood.');
+    return;
+  }
+
+  currentMoodAddId = mood.id;
+  document.getElementById('mood-add-track-title').textContent = `Thêm bài hát vào mood ${mood.name}`;
+  document.getElementById('mood-add-track-status').textContent = '';
+  const select = document.getElementById('mood-add-track-select');
+  const saveButton = document.querySelector('#mood-add-track-form button[type="submit"]');
+  select.replaceChildren();
+
+  const normalizeMoodId = value => {
+    const id = String(value || '').trim().toLowerCase();
+    return id === 'bad' ? 'sad' : id;
+  };
+  const candidates = songs
+    .map((song, index) => ({ song, index }))
+    .filter(({ song }) => {
+      if (!song?.publishedTrackId || !song.uploaderId
+        || String(song.uploaderId) !== String(session.user.id)) return false;
+      const songMoods = Array.isArray(song.moods) ? [...song.moods] : [];
+      if (song.mood) songMoods.push(song.mood);
+      return !songMoods.some(value => normalizeMoodId(value) === mood.id);
+    });
+
+  if (!candidates.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Không còn bài hát nào bạn đã đăng để thêm';
+    option.disabled = true;
+    option.selected = true;
+    select.appendChild(option);
+  } else {
+    candidates.forEach(({ song, index }) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = `${song.title} — ${song.artist}`;
+      select.appendChild(option);
+    });
+  }
+
+  select.disabled = candidates.length === 0;
+  saveButton.disabled = candidates.length === 0;
+  document.getElementById('mood-add-track-dialog').showModal();
+}
+
+function closeAddTrackToMoodDialog() {
+  document.getElementById('mood-add-track-dialog').close();
+  currentMoodAddId = null;
+}
+
+async function addSelectedTrackToMood(event) {
+  event.preventDefault();
+  const mood = moodDefinitions.find(item => item.id === currentMoodAddId);
+  const select = document.getElementById('mood-add-track-select');
+  const status = document.getElementById('mood-add-track-status');
+  const saveButton = document.querySelector('#mood-add-track-form button[type="submit"]');
+  const songIndex = Number(select.value);
+  const song = songs[songIndex];
+  const session = getMongoSession();
+
+  if (!mood || !song?.publishedTrackId || !session?.access_token || !session.user?.id
+    || !song.uploaderId || String(song.uploaderId) !== String(session.user.id)) {
+    status.textContent = 'Không tìm thấy bài hát hợp lệ trong tài khoản của bạn.';
+    return;
+  }
+
+  const moods = [...new Set([
+    ...(Array.isArray(song.moods) ? song.moods : []),
+    song.mood,
+  ].filter(Boolean).map(value => {
+    const id = String(value).trim().toLowerCase();
+    return id === 'bad' ? 'sad' : id;
+  }))];
+  if (!moods.includes(mood.id)) moods.push(mood.id);
+
+  saveButton.disabled = true;
+  status.textContent = 'Đang thêm bài hát vào mood…';
+  try {
+    const payload = await mongoAuthRequest(
+      `/music/tracks/${encodeURIComponent(song.publishedTrackId)}/moods`,
+      { method: 'PATCH', body: JSON.stringify({ moods }) },
+    );
+    if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
+
+    song.moods = payload.track.moods;
+    song.mood = payload.track.mood;
+    closeAddTrackToMoodDialog();
+    refreshMoodDisplays();
+    showAppToast(`Đã thêm “${song.title}” vào mood ${mood.name}.`);
+  } catch (error) {
+    status.textContent = error.message || 'Không thể thêm bài hát vào mood.';
     showAppToast(status.textContent);
   } finally {
     saveButton.disabled = false;
@@ -1051,6 +1160,10 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
           <span>Trộn bài</span>
         </button>
+        <button class="mood-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${mood.id}')" title="Thêm bài hát bạn đã đăng vào mood này">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Thêm bài hát</span>
+        </button>
         <button class="mood-action-btn secondary" type="button" onclick="saveMoodToPlaylist('${mood.id}')" title="Lưu danh sách đề xuất này">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
           <span>Lưu playlist</span>
@@ -1264,6 +1377,10 @@ function renderMoodView() {
           <button class="mood-action-btn secondary" type="button" onclick="playMoodTracks('${activeMood.id}', true)">
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
             <span>Trộn bài</span>
+          </button>
+          <button class="mood-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${activeMood.id}')" title="Thêm bài hát bạn đã đăng vào mood này">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Thêm bài hát</span>
           </button>
           <button class="mood-action-btn secondary" type="button" onclick="saveMoodToPlaylist('${activeMood.id}')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>

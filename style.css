@@ -3011,6 +3011,18 @@ body.queue-hidden .queue-panel { display: none; }
   font-size: 13px;
 }
 .playlist-dialog input:focus { outline: 2px solid #fff; outline-offset: 1px; }
+.playlist-dialog select {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid #666;
+  border-radius: 6px;
+  background: #121212;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+.playlist-dialog select:focus { outline: 2px solid #fff; outline-offset: 1px; }
 .dialog-close { position: absolute; top: 11px; right: 13px; color: #b3b3b3; font-size: 24px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 8px; }
 .dialog-cancel,
