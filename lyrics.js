@@ -66,9 +66,9 @@ player.addEventListener('seeked', renderCurrentLyric);
 window.addEventListener('spotisix:shared-playback-updated', renderCurrentLyric);
 
 // ─── Online lyrics (LRCLIB) ──────────────────────────────────────
-// Chỉ cần title + artist đúng (trong tracks.json hoặc bảng published_tracks
-// trên Supabase) là lời được tìm tự động. Kết quả được cache trong localStorage.
-const LYRICS_CACHE_KEY = 'spotisix.lyricsCache.v2';
+// Dùng metadata title/artist/album/duration để khớp lời tự động trên LRCLIB.
+// Kết quả được cache trong localStorage.
+const LYRICS_CACHE_KEY = 'spotisix.lyricsCache.v3';
 const LYRICS_CACHE_MAX = 200;
 
 function readLyricsCache() {
@@ -149,7 +149,7 @@ function scoreLyricsMatch(item, wantedTitle, wantedArtists, duration) {
   return score;
 }
 
-async function findOnlineLyrics(title, artist, duration) {
+async function findOnlineLyrics(title, artist, duration, album = '') {
   const cleanTitle = cleanTrackTitle(title);
   const artists = splitArtists(artist);
   const wantedTitle = normalizeLyricsText(cleanTitle);
@@ -160,7 +160,8 @@ async function findOnlineLyrics(title, artist, duration) {
   // 1) Khớp chính xác theo từng nghệ sĩ
   for (const name of [artist, ...artists].filter(Boolean)) {
     const params = new URLSearchParams({ track_name: cleanTitle, artist_name: name });
-    if (duration > 0) params.set('duration', String(Math.round(duration)));
+    if (album) params.set('album_name', album);
+    if (duration > 0) params.set('duration', String(duration));
     const { data, status } = await fetchLrclib(`get?${params}`, 2);
     track(status);
     if (data?.syncedLyrics) return { result: data };
@@ -168,7 +169,11 @@ async function findOnlineLyrics(title, artist, duration) {
 
   // 2) Tìm kiếm rồi chấm điểm kết quả
   const queries = [
-    new URLSearchParams({ track_name: cleanTitle, artist_name: artists[0] || '' }),
+    new URLSearchParams({
+      track_name: cleanTitle,
+      artist_name: artists[0] || '',
+      ...(album ? { album_name: album } : {}),
+    }),
     new URLSearchParams({ q: `${cleanTitle} ${artists[0] || ''}`.trim() }),
     new URLSearchParams({ q: cleanTitle }),
   ];
@@ -231,7 +236,15 @@ async function loadLyrics(title, artist, trackObj = null) {
   const track = trackObj || window.getSharedAudioTrack?.() || {};
   const effectiveTitle = title || track.title || '';
   const effectiveArtist = artist || track.artist || '';
-  const key = `${effectiveTitle}|${effectiveArtist}|${track.audioSrc || ''}`;
+  const lyricsLookup = track.lyricsLookup || {};
+  const lookupTitle = lyricsLookup.title || effectiveTitle;
+  const lookupArtist = lyricsLookup.artist || effectiveArtist;
+  const lookupAlbum = lyricsLookup.album || track.album || '';
+  const lookupDuration = Number(lyricsLookup.duration) > 0
+    ? Number(lyricsLookup.duration)
+    : Number(track.duration) > 0 ? Number(track.duration)
+      : (Number.isFinite(player.duration) ? player.duration : 0);
+  const key = `${effectiveTitle}|${effectiveArtist}|${lookupTitle}|${lookupArtist}|${track.audioSrc || ''}`;
   if (lyricLookupKey === key && lyrics.length) {
     if (expLyricsLinesContainer && (!expLyricsLinesContainer.children.length || expLyricsLinesContainer.querySelector('.exp-lyrics-loading'))) {
       renderLyricsList();
@@ -266,14 +279,17 @@ async function loadLyrics(title, artist, trackObj = null) {
     }
 
     // 3. Cache từ lần tìm LRCLIB trước
-    const cacheKey = normalizeLyricsText(`${cleanTrackTitle(effectiveTitle)}|${effectiveArtist}`);
+    const cacheKey = normalizeLyricsText(`${cleanTrackTitle(lookupTitle)}|${lookupArtist}|${lookupAlbum}`);
     const cached = getCachedLyrics(cacheKey);
     if (cached && showLyricsResult(cached, 'Lời bài hát từ LRCLIB (đã lưu).')) return;
 
-    // 4. Tìm online trên LRCLIB chỉ bằng title + artist
-    const duration = Number(track.duration) > 0 ? Number(track.duration)
-      : (Number.isFinite(player.duration) ? player.duration : 0);
-    const { result, hadServerError } = await findOnlineLyrics(effectiveTitle, effectiveArtist, duration);
+    // 4. Prefer LRCLIB's canonical metadata when a track has a known match.
+    const { result, hadServerError } = await findOnlineLyrics(
+      lookupTitle,
+      lookupArtist,
+      lookupDuration,
+      lookupAlbum,
+    );
     if (isStale()) return;
     if (result && hasLyrics(result)) {
       setCachedLyrics(cacheKey, { syncedLyrics: result.syncedLyrics || '', plainLyrics: result.plainLyrics || '' });

@@ -441,6 +441,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       title: snapshot.title,
       artist: snapshot.artist,
       album: snapshot.album,
+      lyricsLookup: snapshot.lyricsLookup || null,
       img: snapshot.img || 'album_lumina.jpg',
       duration: snapshot.duration,
       audioSrc: snapshot.audioSrc || '',
@@ -2923,6 +2924,7 @@ function addPublishedTrackToPlayer(track) {
     title: track.title,
     artist: displayOverride?.artist || track.artist,
     album: track.album || 'Thư viện SpotiSix',
+    lyricsLookup: displayOverride?.lyricsLookup || null,
     duration: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0,
     img: coverImg,
     audioSrc: audioUrl,
@@ -4663,12 +4665,38 @@ async function loadSpotifyLibrary() {
   }
 }
 
-const overriddenTrackTitles = new Set([
-  'binh yen',
-  'nhung loi hua bo quen',
-  'vi anh dau co biet',
-  'neu nhung tiec nuoi',
-  'la lung',
+// Keep LRCLIB's canonical metadata separate from the artist shown in the UI.
+const vuTrackLyricsLookups = new Map([
+  ['binh yen', {
+    title: 'Bình Yên',
+    artist: 'Vũ.',
+    album: 'Bảo Tàng Của Nuối Tiếc',
+    duration: 196,
+  }],
+  ['nhung loi hua bo quen', {
+    title: 'Những Lời Hứa Bỏ Quên',
+    artist: 'Vũ.',
+    album: 'Những Lời Hứa Bỏ Quên',
+    duration: 236,
+  }],
+  ['vi anh dau co biet', {
+    title: 'Vì Anh Đâu Có Biết',
+    artist: 'Vũ',
+    album: 'Vì Anh Đâu Có Biết',
+    duration: 241.88,
+  }],
+  ['neu nhung tiec nuoi', {
+    title: 'Nếu Những Tiếc Nuối / Vũ.',
+    artist: 'Vũ Official',
+    album: 'Nếu Những Tiếc Nuối / Vũ.',
+    duration: 261,
+  }],
+  ['la lung', {
+    title: 'Lạ Lùng',
+    artist: 'Vũ., Vũ.',
+    album: 'Lạ Lùng',
+    duration: 261.616327,
+  }],
 ]);
 
 function normalizeSpotifyTrack(track) {
@@ -4679,6 +4707,7 @@ function normalizeSpotifyTrack(track) {
     title: track.name,
     artist: override?.artist || (track.artists || []).map(artist => artist.name).join(', '),
     album: track.album?.name || '',
+    lyricsLookup: override?.lyricsLookup || null,
     duration: Math.floor(track.duration_ms / 1000),
     img: override?.img || images[0]?.url || images[1]?.url || images[2]?.url || 'album_lumina.jpg',
     url: track.external_urls?.spotify || `https://open.spotify.com/track/${encodeURIComponent(track.id)}`,
@@ -4693,10 +4722,12 @@ function getTrackDisplayOverride(title) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-  if (!overriddenTrackTitles.has(normalizedTitle)) return null;
+  const lyricsLookup = vuTrackLyricsLookups.get(normalizedTitle);
+  if (!lyricsLookup) return null;
   return {
     artist: 'Vũ.',
     img: './music/vu-bao-tang-cua-nuoi-tiec.jpeg',
+    lyricsLookup,
   };
 }
 
