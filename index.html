@@ -27,7 +27,18 @@
       <p class="auth-eyebrow">ÂM NHẠC CỦA RIÊNG BẠN</p>
       <h1 id="auth-title">Đăng nhập SpotiSix</h1>
       <p class="auth-description">Đăng nhập để tiếp tục đến thư viện và trình phát nhạc của bạn</p>
+      <div class="auth-mode-tabs" role="tablist" aria-label="Phương thức tài khoản">
+        <button id="auth-signin-tab" class="auth-mode-tab is-active" type="button" role="tab"
+          aria-selected="true" aria-controls="auth-form" onclick="setAuthMode('signin')">Đăng nhập</button>
+        <button id="auth-signup-tab" class="auth-mode-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="auth-form" onclick="setAuthMode('signup')">Đăng ký</button>
+      </div>
       <form id="auth-form" class="auth-form" onsubmit="submitAuth(event)">
+        <div id="auth-name-wrap" class="auth-field-wrap hidden">
+          <label for="auth-display-name">Tên hiển thị</label>
+          <input id="auth-display-name" type="text" autocomplete="name" minlength="2" maxlength="60"
+            placeholder="Tên của bạn" />
+        </div>
         <label for="auth-email">Email</label>
         <input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" required />
         <label for="auth-password">Mật khẩu</label>
@@ -42,9 +53,6 @@
       </form>
       <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
       <button id="auth-demo-btn" class="auth-demo-btn" type="button" onclick="enterDemoMode()">Tiếp tục chế độ demo</button>
-      <p id="auth-switch-prompt" class="auth-switch-prompt"><span id="auth-switch-copy">Chưa có tài khoản?</span>
-        <button id="auth-switch-btn" type="button" onclick="toggleAuthMode()">Đăng ký</button>
-      </p>
       <p id="auth-setup-note" class="auth-setup-note">Cần cấu hình MongoDB auth API trên Render.
         Không đặt connection string hoặc mật khẩu trong ứng dụng trình duyệt.</p>
     </div>

@@ -3258,6 +3258,7 @@ function setAuthSession(session) {
     });
     document.getElementById('auth-password').value = '';
     document.getElementById('auth-confirm-password').value = '';
+    document.getElementById('auth-display-name').value = '';
     document.getElementById('account-email').textContent = session.user.email || 'Tài khoản SpotiSix';
     setAuthStatus('');
   }
@@ -3301,17 +3302,25 @@ function ensureAuthScreenVisible() {
   if (authScreen) authScreen.classList.remove('hidden');
 }
 
-function toggleAuthMode() {
+function setAuthMode(mode) {
+  if (!['signin', 'signup'].includes(mode)) return;
   ensureAuthScreenVisible();
-  authMode = authMode === 'signin' ? 'signup' : 'signin';
+  authMode = mode;
   const signingUp = authMode === 'signup';
   document.getElementById('auth-title').textContent = signingUp ? 'Tạo tài khoản SpotiSix' : 'Đăng nhập SpotiSix';
+  document.querySelector('.auth-description').textContent = signingUp
+    ? 'Tạo tài khoản để lưu thư viện và khám phá SpotiSix'
+    : 'Đăng nhập để tiếp tục đến thư viện và trình phát nhạc của bạn';
   document.getElementById('auth-submit-btn').textContent = signingUp ? 'Tạo tài khoản' : 'Đăng nhập';
-  document.getElementById('auth-switch-copy').textContent = signingUp ? 'Đã có tài khoản?' : 'Chưa có tài khoản?';
-  document.getElementById('auth-switch-btn').textContent = signingUp ? 'Đăng nhập' : 'Đăng ký';
+  document.getElementById('auth-name-wrap').classList.toggle('hidden', !signingUp);
+  document.getElementById('auth-display-name').required = signingUp;
   document.getElementById('auth-confirm-wrap').classList.toggle('hidden', !signingUp);
   document.getElementById('auth-password').setAttribute('autocomplete', signingUp ? 'new-password' : 'current-password');
   document.getElementById('auth-confirm-password').required = signingUp;
+  document.getElementById('auth-signin-tab').classList.toggle('is-active', !signingUp);
+  document.getElementById('auth-signin-tab').setAttribute('aria-selected', String(!signingUp));
+  document.getElementById('auth-signup-tab').classList.toggle('is-active', signingUp);
+  document.getElementById('auth-signup-tab').setAttribute('aria-selected', String(signingUp));
   setAuthStatus('');
 }
 
@@ -3320,6 +3329,7 @@ async function submitAuth(event) {
 
   const email = document.getElementById('auth-email').value.trim();
   const password = document.getElementById('auth-password').value;
+  const displayName = document.getElementById('auth-display-name').value.trim();
   const submitButton = document.getElementById('auth-submit-btn');
 
   if (mongoAuthConfig?.enabled && mongoAuthConfig.endpoint) {
@@ -3337,12 +3347,14 @@ async function submitAuth(event) {
           body: JSON.stringify({
             email,
             password,
-            displayName: email.split('@')[0],
+            displayName,
           }),
         },
       );
       localStorage.setItem(mongoSessionStorageKey, JSON.stringify(payload.session));
       setAuthSession(payload.session);
+      await loadCommunityTracksOnStartup();
+      await window.restoreSharedListeningRoom?.();
     } catch (error) {
       setAuthStatus(error.message || 'Không thể xác thực tài khoản MongoDB.', true);
     } finally {

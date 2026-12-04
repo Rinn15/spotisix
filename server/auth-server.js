@@ -1,9 +1,7 @@
 import { createServer } from 'node:http';
-import { createHash, pbkdf2, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
-
-const pbkdf2Async = promisify(pbkdf2);
+import { hashPassword, verifyPassword } from './passwords.mjs';
 const port = Number(process.env.PORT) || 3000;
 const databaseName = process.env.MONGODB_DATABASE || 'spotisix';
 const allowedOrigins = new Set(
@@ -12,7 +10,6 @@ const allowedOrigins = new Set(
     .map(origin => origin.trim())
     .filter(Boolean),
 );
-const passwordIterations = 210000;
 const sessionLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const maxBodyBytes = 16 * 1024;
 const mongoUri = process.env.MONGODB_URI;
@@ -65,8 +62,13 @@ const server = createServer(async (request, response) => {
       const body = await readJson(request);
       const email = normalizeEmail(body.email);
       const password = String(body.password || '');
+      const displayName = String(body.displayName || '').trim();
       if (!isValidEmail(email)) {
         sendJson(response, 400, { error: 'Email không hợp lệ.' });
+        return;
+      }
+      if (displayName.length < 2 || displayName.length > 60) {
+        sendJson(response, 400, { error: 'Tên hiển thị phải có từ 2 đến 60 ký tự.' });
         return;
       }
       if (password.length < 8) {
@@ -78,7 +80,7 @@ const server = createServer(async (request, response) => {
       const user = {
         _id: randomUUID(),
         email,
-        displayName: String(body.displayName || email.split('@')[0]).trim(),
+        displayName,
         role: 'user',
         ...passwordRecord,
         createdAt: new Date(),
@@ -108,6 +110,17 @@ const server = createServer(async (request, response) => {
       if (!user || !(await verifyPassword(password, user))) {
         sendJson(response, 401, { error: 'Email hoặc mật khẩu không đúng.' });
         return;
+      }
+      if (user.passwordAlgorithm !== 'bcrypt') {
+        const passwordRecord = await hashPassword(password);
+        await users.updateOne(
+          { _id: user._id },
+          {
+            $set: passwordRecord,
+            $unset: { passwordSalt: '', passwordIterations: '' },
+          },
+        );
+        Object.assign(user, passwordRecord);
       }
       sendJson(response, 200, { session: await createSession(user) });
       return;
@@ -225,31 +238,6 @@ async function getSession(request) {
   };
 }
 
-async function hashPassword(password, salt = randomBytes(16)) {
-  const hash = await pbkdf2Async(password, salt, passwordIterations, 32, 'sha256');
-  return {
-    passwordSalt: salt.toString('base64'),
-    passwordHash: hash.toString('base64'),
-    passwordIterations,
-  };
-}
-
-async function verifyPassword(password, user) {
-  try {
-    const hash = await pbkdf2Async(
-      password,
-      Buffer.from(user.passwordSalt, 'base64'),
-      Number(user.passwordIterations) || passwordIterations,
-      32,
-      'sha256',
-    );
-    const expected = Buffer.from(user.passwordHash, 'base64');
-    return hash.length === expected.length && timingSafeEqual(hash, expected);
-  } catch {
-    return false;
-  }
-}
-
 async function readJson(request) {
   const chunks = [];
   let bytes = 0;
@@ -279,7 +267,7 @@ function normalizeEmail(value) {
 }
 
 function isValidEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 function sendJson(response, status, payload) {

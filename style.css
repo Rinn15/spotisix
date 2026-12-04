@@ -1939,6 +1939,32 @@ input:focus-visible {
   line-height: 1.6;
   text-align: center;
 }
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 18px;
+  padding: 4px;
+  border: 1px solid rgba(255,255,255,.1);
+  border-radius: 999px;
+  background: #090b09;
+}
+.auth-mode-tab {
+  min-height: 40px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+}
+.auth-mode-tab.is-active {
+  background: var(--sp-green);
+  color: #071b0d;
+}
+.auth-mode-tab:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.auth-field-wrap { display: flex; flex-direction: column; gap: 9px; }
 .auth-form { display: flex; flex-direction: column; gap: 9px; }
 .auth-form label { margin-top: 8px; font-size: 13px; font-weight: 700; }
 .auth-form input,
@@ -2043,19 +2069,6 @@ input:focus-visible {
   font-weight: 700;
 }
 .auth-demo-btn:hover { border-color: rgba(255,255,255,.38); background: rgba(255,255,255,.05); }
-.auth-switch-prompt {
-  margin-top: 10px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  text-align: center;
-}
-.auth-switch-prompt button {
-  color: #fff;
-  font-size: inherit;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .auth-setup-note {
   margin-top: 22px;
   padding: 12px;

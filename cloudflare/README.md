@@ -12,6 +12,6 @@ The browser app is static on GitHub Pages, so MongoDB's Node.js Driver runs in a
 4. In Atlas Network Access, allow only the outbound IP ranges shown for the Render service.
 5. Confirm the Render service URL matches the endpoint in `mongo-auth-config.js`, then redeploy the GitHub Pages site.
 
-The API creates `admin@spotisix.app` as an administrator on startup if the account does not exist. It stores salted PBKDF2 password hashes and hashed, expiring session tokens. `ADMIN_PASSWORD` is only used when creating the account; changing the variable does not reset an existing admin password.
+The API creates `admin@spotisix.app` as an administrator on startup if the account does not exist. New passwords use bcrypt hashes; existing PBKDF2 hashes remain valid and are upgraded to bcrypt after successful login. Session tokens are hashed and expire. `ADMIN_PASSWORD` is only used when creating the account; changing the variable does not reset an existing admin password.
 
 Do not use the previously shared database or admin passwords. Rotate them before deployment.
