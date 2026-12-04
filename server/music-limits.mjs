@@ -16,6 +16,8 @@ export const allowedMusicMimeTypes = new Set([
   'audio/m4a',
 ]);
 
+const allowedMusicMoods = new Set(['chill', 'focus', 'energy', 'sad', 'romantic']);
+
 export function normalizeMusicTrack(body, uploaderId) {
   const title = String(body.title || '').trim();
   const artist = String(body.artist || '').trim();
@@ -23,6 +25,7 @@ export function normalizeMusicTrack(body, uploaderId) {
   const mimeType = String(body.mimeType || '').toLowerCase();
   const sizeBytes = Number(body.sizeBytes);
   const durationSeconds = body.durationSeconds === undefined ? 0 : Number(body.durationSeconds);
+  const moods = normalizeMusicMoods(body.moods ?? body.mood);
   const userPrefix = `community-music/${uploaderId}/`;
 
   if (!uploaderId || uploaderId.length > 128 || /[/\\\s]/.test(uploaderId)) {
@@ -43,6 +46,7 @@ export function normalizeMusicTrack(body, uploaderId) {
   if (!Number.isFinite(durationSeconds) || durationSeconds < 0 || durationSeconds > 86400) {
     throw new Error('Thời lượng bài hát không hợp lệ.');
   }
+  if (!moods.length) throw new Error('Vui lòng chọn ít nhất một Mood.');
 
   return {
     title,
@@ -51,9 +55,21 @@ export function normalizeMusicTrack(body, uploaderId) {
     mimeType,
     sizeBytes,
     durationSeconds,
-    mood: normalizeTag(body.mood),
+    mood: moods[0] || null,
+    moods,
     activity: normalizeTag(body.activity),
   };
+}
+
+function normalizeMusicMoods(value) {
+  const values = Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : [value];
+  const moods = [];
+  for (const value of values) {
+    const mood = String(value || '').trim().toLowerCase();
+    if (!allowedMusicMoods.has(mood)) throw new Error('Mood không hợp lệ.');
+    if (!moods.includes(mood)) moods.push(mood);
+  }
+  return moods;
 }
 
 function normalizeTag(value) {

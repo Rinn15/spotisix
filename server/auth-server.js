@@ -171,6 +171,7 @@ const server = createServer(async (request, response) => {
             size_bytes: 1,
             duration_seconds: 1,
             mood: 1,
+            moods: 1,
             activity: 1,
             created_at: 1,
           },
@@ -240,6 +241,7 @@ const server = createServer(async (request, response) => {
         size_bytes: trackData.sizeBytes,
         duration_seconds: trackData.durationSeconds,
         mood: trackData.mood,
+        moods: trackData.moods,
         activity: trackData.activity,
         status: 'published',
         created_at: new Date(),
@@ -489,6 +491,7 @@ function toPublicTrack(track) {
     size_bytes: track.size_bytes,
     duration_seconds: track.duration_seconds,
     mood: track.mood,
+    moods: track.moods,
     activity: track.activity,
     created_at: track.created_at,
   };

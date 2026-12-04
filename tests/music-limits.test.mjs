@@ -34,12 +34,37 @@ test('normalizes valid track metadata and constrains object ownership', () => {
     mimeType: 'audio/mpeg',
     sizeBytes: MAX_MUSIC_FILE_BYTES,
     durationSeconds: 100,
-    mood: 'calm',
+    moods: ['chill', 'focus'],
   }, 'user-1');
 
   assert.equal(track.title, 'Test Track');
   assert.equal(track.sizeBytes, MAX_MUSIC_FILE_BYTES);
-  assert.equal(track.mood, 'calm');
+  assert.equal(track.mood, 'chill');
+  assert.deepEqual(track.moods, ['chill', 'focus']);
+});
+
+test('normalizes legacy single mood and rejects unsupported mood ids', () => {
+  const input = {
+    title: 'Track',
+    artist: 'Artist',
+    objectPath: 'community-music/user-1/track.mp3',
+    mimeType: 'audio/mpeg',
+    sizeBytes: 100,
+    mood: ' SAD ',
+  };
+  assert.deepEqual(normalizeMusicTrack(input, 'user-1').moods, ['sad']);
+  assert.throws(() => normalizeMusicTrack({ ...input, mood: 'calm' }, 'user-1'), /Mood/);
+});
+
+test('requires at least one mood for public uploads', () => {
+  const input = {
+    title: 'Track',
+    artist: 'Artist',
+    objectPath: 'community-music/user-1/track.mp3',
+    mimeType: 'audio/mpeg',
+    sizeBytes: 100,
+  };
+  assert.throws(() => normalizeMusicTrack(input, 'user-1'), /ít nhất một Mood/);
 });
 
 test('rejects uploads that exceed the file limit or escape the user path', () => {

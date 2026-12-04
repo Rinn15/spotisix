@@ -644,6 +644,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   renderHomeDynamicSections();
   renderLibraryAlbumsAndArtists();
+  renderCommunityMoodOptions();
   initializeMoodFeatures();
 });
 
@@ -660,6 +661,27 @@ function initializeMoodFeatures() {
   }
   renderHomeMoodSelector();
   renderMoodRecommendations(activeMoodId);
+}
+
+function renderCommunityMoodOptions() {
+  const container = document.getElementById('community-mood-options');
+  if (!container) return;
+  container.replaceChildren();
+
+  moodDefinitions.forEach(mood => {
+    const label = document.createElement('label');
+    label.className = 'community-mood-option';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.name = 'community-mood';
+    input.value = mood.id;
+
+    const text = document.createElement('span');
+    text.textContent = `${mood.emoji} ${mood.name}`;
+    label.append(input, text);
+    container.appendChild(label);
+  });
 }
 
 
@@ -2786,6 +2808,14 @@ async function publishAudioFiles(fileList) {
     return;
   }
 
+  const moods = [...document.querySelectorAll('#community-mood-options input:checked')]
+    .map(input => input.value);
+  if (!moods.length) {
+    const message = 'Chọn ít nhất một mood trước khi đăng nhạc.';
+    setUploadStatus(message, true);
+    showAppToast(message);
+    return;
+  }
   const uploadButton = document.getElementById('community-audio-upload-btn');
   if (uploadButton) uploadButton.disabled = true;
   setUploadStatus('Đang tải nhạc lên thư viện công khai…');
@@ -2801,8 +2831,7 @@ async function publishAudioFiles(fileList) {
       const track = await uploadAudioToRemoteStorage(file, safeName, session, {
         title,
         durationSeconds,
-        mood: document.getElementById('community-mood')?.value || '',
-        activity: document.getElementById('community-activity')?.value || '',
+        moods,
       });
       addPublishedTrackToPlayer(track);
       uploadedCount++;
@@ -2856,8 +2885,9 @@ async function uploadAudioToRemoteStorage(file, safeName, session, metadata) {
     formData.append('file', file, safeName);
     formData.append('title', metadata.title);
     formData.append('durationSeconds', String(metadata.durationSeconds));
-    formData.append('mood', metadata.mood);
-    formData.append('activity', metadata.activity);
+    const moods = Array.isArray(metadata.moods) ? metadata.moods : [];
+    moods.forEach(mood => formData.append('moods', mood));
+    formData.append('mood', moods[0] || '');
 
     const authToken = getCloudflareUploadToken(session);
     if (!authToken) throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');

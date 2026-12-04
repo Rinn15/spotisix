@@ -65,6 +65,15 @@ export default {
       return json({ error: `Định dạng âm thanh không được hỗ trợ: ${file.type || 'unknown'}` }, 415, corsHeaders);
     }
 
+    const moods = formData.getAll('moods')
+      .filter(value => typeof value === 'string')
+      .map(value => value.trim())
+      .filter(Boolean);
+    const legacyMood = formData.get('mood');
+    if (moods.length === 0 && typeof legacyMood === 'string' && legacyMood.trim()) {
+      moods.push(legacyMood.trim());
+    }
+
     const userId = String(session.user.id);
     try {
       const checkResponse = await fetch(new URL('/music/uploads/check', env.AUTH_API_URL), {
@@ -116,7 +125,8 @@ export default {
           mimeType: file.type,
           sizeBytes: file.size,
           durationSeconds: Number(formData.get('durationSeconds')) || 0,
-          mood: formData.get('mood'),
+          moods,
+          mood: moods[0] || null,
           activity: formData.get('activity'),
         }),
       });

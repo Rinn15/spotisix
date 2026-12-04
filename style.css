@@ -834,6 +834,30 @@ img { display: block; max-width: 100%; }
 }
 .community-music-panel h2 { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
 .community-music-panel p { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.community-mood-picker { border: 0; margin: 14px 0 0; padding: 0; }
+.community-mood-picker legend { margin-bottom: 8px; font-size: 13px; font-weight: 700; }
+.community-mood-picker legend span { color: var(--text-secondary); font-weight: 400; }
+.community-mood-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.community-mood-option { position: relative; cursor: pointer; }
+.community-mood-option input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.community-mood-option span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: 18px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.community-mood-option input:checked + span {
+  border-color: var(--sp-green);
+  background: rgba(30,215,96,.14);
+  color: var(--sp-green-light);
+}
+.community-mood-option input:focus-visible + span { outline: 2px solid var(--sp-green); outline-offset: 2px; }
+.community-mood-help { margin-top: 8px; }
 .community-music-actions { display: flex; margin-top: 14px; }
 .community-upload-button {
   padding: 10px 16px;
