@@ -167,10 +167,11 @@ let state = {
 let timerInterval = null;
 let supabaseClient = null;
 let authMode = 'signin';
+let mongoAuthConfig = null;
+const mongoSessionStorageKey = 'spotisix.mongoSession';
 const demoAuthEmail = 'demo@spotisix.app';
 const demoAuthPassword = 'spotisix123';
 const demoSessionStorageKey = 'spotisix.demoSession';
-const pendingConfirmationEmailKey = 'spotisix.pendingConfirmationEmail';
 const recentSongsKey = 'spotisix.recentSongs';
 const privacyModeKey = 'spotisix.privateSession';
 const settingsKey = 'spotisix.settings';
@@ -3161,89 +3162,66 @@ function createDemoSession() {
   return session;
 }
 
-async function initializeAuth() {
-  const config = window.SPOTISIX_SUPABASE_CONFIG;
-  const setupNote = document.getElementById('auth-setup-note');
-  if (!config?.url || !config?.anonKey) {
-    setupNote.classList.remove('hidden');
-    return;
-  }
-
-  let projectUrl;
+function getMongoSessionToken() {
   try {
-    projectUrl = new URL(config.url);
+    return JSON.parse(localStorage.getItem(mongoSessionStorageKey) || 'null')?.access_token || '';
   } catch {
-    setupNote.classList.remove('hidden');
-    setAuthStatus('Project URL không hợp lệ. Hãy sao chép Project URL trong phần Project Settings → API của Supabase.', true);
-    return;
+    return '';
   }
-  if (!['https:', 'http:'].includes(projectUrl.protocol) ||
-    projectUrl.hostname === 'supabase.com' ||
-    projectUrl.hostname === 'www.supabase.com' ||
-    projectUrl.hostname === 'dashboard.supabase.com') {
-    setupNote.classList.remove('hidden');
-    setAuthStatus('URL hiện tại là trang Supabase, không phải URL của project. Hãy dùng Project URL dạng https://<project-ref>.supabase.co trong Project Settings → API.', true);
-    return;
-  }
-  const projectRef = projectUrl.hostname.split('.')[0];
-  const urlPath = projectUrl.pathname.split('/').filter(Boolean);
-  if (urlPath.length === 1 && urlPath[0] === projectRef) {
-    projectUrl.pathname = '';
-    projectUrl.search = '';
-    projectUrl.hash = '';
-  } else if (urlPath.length > 0) {
-    setupNote.classList.remove('hidden');
-    setAuthStatus('Project URL cần là URL gốc của project, không có phần đường dẫn sau tên miền. Hãy sao chép lại Project URL trong Project Settings → API.', true);
-    return;
-  }
-  if (!window.supabase?.createClient) {
-    setAuthStatus('Không tải được thư viện xác thực. Kiểm tra kết nối mạng rồi tải lại trang.', true);
-    return;
-  }
+}
 
+async function mongoAuthRequest(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set('Content-Type', 'application/json');
+  const token = getMongoSessionToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(`${mongoAuthConfig.endpoint.replace(/\/$/, '')}${path}`, {
+    ...options,
+    headers,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error || 'Không thể kết nối dịch vụ xác thực.');
+  }
+  return payload;
+}
+
+async function initializeMongoAuth() {
+  const setupNote = document.getElementById('auth-setup-note');
+  setupNote.classList.add('hidden');
   try {
-    supabaseClient = window.supabase.createClient(projectUrl.origin, config.anonKey, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-    });
-
-    const { data, error } = await supabaseClient.auth.getSession();
-    if (error) throw error;
-
-    if (data.session) {
-      clearDemoSession();
-      setAuthSession(data.session);
-      showEmailConfirmationSuccess(data.session.user);
-      setupNote.classList.add('hidden');
-    } else {
-      const storedDemoSession = getDemoSession();
-      if (supabaseClient && storedDemoSession && isDemoSession(storedDemoSession)) {
-        setAuthStatus('Phiên demo đang bị bỏ qua. Đăng nhập bằng tài khoản Supabase thật để sử dụng thư viện cộng đồng.');
-      }
-      clearDemoSession();
+    const token = getMongoSessionToken();
+    if (!token) {
       setAuthSession(null);
+      setAuthStatus('');
+      await loadCommunityTracksOnStartup();
+      return;
     }
-
-    supabaseClient.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT') {
-        clearDemoSession();
-      }
-      if (session && isDemoSession(session)) {
-        clearDemoSession();
-        setAuthSession(null);
-        return;
-      }
-      setAuthSession(session);
-      if (event === 'SIGNED_IN' && session) {
-        showEmailConfirmationSuccess(session.user);
-        void loadCommunityTracksOnStartup().then(() => window.restoreSharedListeningRoom?.());
-      }
-    });
-    setupNote.classList.add('hidden');
-    await loadCommunityTracksOnStartup();
-    if (data.session) await window.restoreSharedListeningRoom?.();
+    const payload = await mongoAuthRequest('/auth/session');
+    if (payload.session) {
+      localStorage.setItem(mongoSessionStorageKey, JSON.stringify(payload.session));
+      setAuthSession(payload.session);
+      await loadCommunityTracksOnStartup();
+      await window.restoreSharedListeningRoom?.();
+    } else {
+      localStorage.removeItem(mongoSessionStorageKey);
+      setAuthSession(null);
+      await loadCommunityTracksOnStartup();
+    }
   } catch (error) {
-    setAuthStatus(formatAuthError(error), true);
+    setAuthSession(null);
+    setAuthStatus(error.message || 'Không thể khôi phục phiên đăng nhập MongoDB.', true);
   }
+}
+
+async function initializeAuth() {
+  mongoAuthConfig = window.SPOTISIX_MONGO_AUTH_CONFIG || null;
+  if (mongoAuthConfig?.enabled && mongoAuthConfig.endpoint) {
+    await initializeMongoAuth();
+    return;
+  }
+  document.getElementById('auth-setup-note')?.classList.remove('hidden');
+  setAuthStatus('Dịch vụ xác thực MongoDB chưa được cấu hình.', true);
 }
 
 function setAuthSession(session) {
@@ -3300,88 +3278,6 @@ function setAuthSession(session) {
   }
 }
 
-function authEmailRedirectUrl() {
-  const config = window.SPOTISIX_SUPABASE_CONFIG || {};
-  const preferredUrl = typeof config.authRedirectUrl === 'string' ? config.authRedirectUrl.trim() : '';
-
-  if (preferredUrl) {
-    try {
-      const redirectUrl = new URL(preferredUrl);
-      if (['http:', 'https:'].includes(redirectUrl.protocol)) {
-        redirectUrl.search = '';
-        redirectUrl.hash = '';
-        return redirectUrl.toString();
-      }
-    } catch (error) {
-      console.warn('Supabase authRedirectUrl không hợp lệ, sẽ dùng URL hiện tại của trang.', error);
-    }
-  }
-
-  const redirectUrl = new URL(window.location.href);
-  redirectUrl.search = '';
-  redirectUrl.hash = '';
-  return redirectUrl.toString();
-}
-
-function showEmailConfirmation(email) {
-  document.getElementById('auth-form').classList.add('hidden');
-  document.getElementById('auth-switch-prompt').classList.add('hidden');
-  document.getElementById('auth-status').classList.add('hidden');
-  document.getElementById('email-confirmation').classList.remove('hidden');
-  document.getElementById('pending-confirm-email').textContent = email;
-  document.getElementById('resend-email-status').textContent = '';
-  document.getElementById('resend-email-status').classList.remove('is-error');
-}
-
-function returnToSignIn() {
-  document.getElementById('email-confirmation').classList.add('hidden');
-  document.getElementById('auth-form').classList.remove('hidden');
-  document.getElementById('auth-switch-prompt').classList.remove('hidden');
-  document.getElementById('auth-status').classList.remove('hidden');
-  document.getElementById('auth-email').value = '';
-  document.getElementById('auth-password').value = '';
-  document.getElementById('auth-confirm-password').value = '';
-  if (authMode === 'signup') toggleAuthMode();
-  setAuthStatus('');
-}
-
-async function resendConfirmationEmail() {
-  if (!supabaseClient) {
-    setAuthStatus('Dịch vụ đăng nhập chưa được khởi tạo. Tải lại trang và thử lại.', true);
-    return;
-  }
-  const email = document.getElementById('pending-confirm-email').textContent.trim();
-  const button = document.getElementById('resend-email-btn');
-  const status = document.getElementById('resend-email-status');
-  button.disabled = true;
-  status.textContent = 'Đang gửi lại email…';
-  status.classList.remove('is-error');
-  try {
-    const { error } = await supabaseClient.auth.resend({
-      type: 'signup',
-      email,
-      options: { emailRedirectTo: authEmailRedirectUrl() },
-    });
-    if (error) throw error;
-    status.textContent = 'Đã gửi lại email xác nhận. Kiểm tra cả thư mục spam/quảng cáo.';
-  } catch (error) {
-    status.textContent = error.message || 'Không gửi lại được email xác nhận. Vui lòng thử lại.';
-    status.classList.add('is-error');
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function showEmailConfirmationSuccess(user) {
-  const pendingEmail = localStorage.getItem(pendingConfirmationEmailKey);
-  if (!pendingEmail || pendingEmail.toLowerCase() !== user.email?.toLowerCase() || !user.email_confirmed_at) return;
-  localStorage.removeItem(pendingConfirmationEmailKey);
-  const toast = document.getElementById('auth-toast');
-  toast.textContent = 'Email đã được xác nhận. Tài khoản SpotiSix của bạn đã sẵn sàng.';
-  toast.classList.remove('hidden');
-  window.setTimeout(() => toast.classList.add('hidden'), 7000);
-}
-
 function setAuthStatus(message, isError = false) {
   const status = document.getElementById('auth-status');
   status.textContent = message;
@@ -3390,9 +3286,6 @@ function setAuthStatus(message, isError = false) {
 
 function formatAuthError(error) {
   const message = String(error?.message || error || '');
-  if (/402|cached egress|egress quota|quota|service.*restricted|violations/i.test(message)) {
-    return 'Dịch vụ đăng nhập Supabase đang bị giới hạn do hạn mức dự án. Bạn có thể tiếp tục bằng chế độ demo.';
-  }
   return message || 'Không thể xác thực. Vui lòng thử lại.';
 }
 
@@ -3429,72 +3322,58 @@ async function submitAuth(event) {
   const password = document.getElementById('auth-password').value;
   const submitButton = document.getElementById('auth-submit-btn');
 
-  const isDemoLogin = email.toLowerCase() === demoAuthEmail.toLowerCase() && password === demoAuthPassword;
-  if (supabaseClient && !isDemoLogin) {
-    clearDemoSession();
+  if (mongoAuthConfig?.enabled && mongoAuthConfig.endpoint) {
+    if (authMode === 'signup' && password !== document.getElementById('auth-confirm-password').value) {
+      setAuthStatus('Mật khẩu xác nhận không khớp.', true);
+      return;
+    }
+    submitButton.disabled = true;
+    setAuthStatus(authMode === 'signup' ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…');
+    try {
+      const payload = await mongoAuthRequest(
+        authMode === 'signup' ? '/auth/register' : '/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email,
+            password,
+            displayName: email.split('@')[0],
+          }),
+        },
+      );
+      localStorage.setItem(mongoSessionStorageKey, JSON.stringify(payload.session));
+      setAuthSession(payload.session);
+    } catch (error) {
+      setAuthStatus(error.message || 'Không thể xác thực tài khoản MongoDB.', true);
+    } finally {
+      submitButton.disabled = false;
+    }
+    return;
   }
 
-  if (isDemoLogin && !supabaseClient) {
+  const isDemoLogin = email.toLowerCase() === demoAuthEmail.toLowerCase() && password === demoAuthPassword;
+  if (isDemoLogin) {
     const demoSession = createDemoSession();
     setAuthSession(demoSession);
     setAuthStatus('Đăng nhập demo thành công.');
     return;
   }
-
-  if (!supabaseClient) {
-    setAuthStatus('Đăng nhập chưa được cấu hình. Điền Project URL và Publishable/anon key vào supabase-config.js rồi tải lại.', true);
-    return;
-  }
-
-  if (authMode === 'signup' && password !== document.getElementById('auth-confirm-password').value) {
-    setAuthStatus('Mật khẩu xác nhận không khớp.', true);
-    return;
-  }
-
-  submitButton.disabled = true;
-  setAuthStatus(authMode === 'signup' ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…');
-  try {
-    if (authMode === 'signup') {
-      const { data, error } = await supabaseClient.auth.signUp({
-        email,
-        password,
-        options: {
-          data: { display_name: email.split('@')[0] },
-          emailRedirectTo: authEmailRedirectUrl(),
-        },
-      });
-      if (error) throw error;
-      localStorage.removeItem(demoSessionStorageKey);
-      if (!data.session) {
-        localStorage.setItem(pendingConfirmationEmailKey, email);
-        showEmailConfirmation(email);
-      } else {
-        setAuthSession(data.session);
-      }
-    } else {
-      const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      localStorage.removeItem(demoSessionStorageKey);
-      setAuthSession(data.session);
-    }
-  } catch (error) {
-    setAuthStatus(formatAuthError(error), true);
-  } finally {
-    submitButton.disabled = false;
-  }
+  setAuthStatus('Dịch vụ xác thực MongoDB chưa sẵn sàng. Hãy cấu hình auth API trên Render.', true);
 }
 
 async function signOut() {
   clearDemoSession();
-  if (!supabaseClient) {
+  if (mongoAuthConfig?.enabled && mongoAuthConfig.endpoint) {
+    try {
+      await mongoAuthRequest('/auth/logout', { method: 'POST' });
+    } catch (error) {
+      console.warn('Không thể xoá phiên MongoDB trên máy chủ.', error);
+    }
+    localStorage.removeItem(mongoSessionStorageKey);
     setAuthSession(null);
     return;
   }
-  const { error } = await supabaseClient.auth.signOut();
-  if (error) {
-    setAuthStatus(error.message || 'Không thể đăng xuất. Vui lòng thử lại.', true);
-    return;
-  }
+  setAuthSession(null);
   spotifyAccessToken = null;
   spotifyTracks = [];
   spotifySearchRequestId++;

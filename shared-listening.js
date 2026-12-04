@@ -378,7 +378,7 @@ async function respondToInvite(invite, accepted) {
 async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
   if (roomChannel) await window.leaveSharedListening();
   const client = window.getNearbySupabaseClient?.();
-  if (!client) throw new Error('Đăng nhập và kết nối Supabase trước khi mở phòng nghe chung.');
+  if (!client) throw new Error('Tính năng nghe chung đang chờ dịch vụ MongoDB.');
   if (role === 'host') hostAudioStream = getHostAudioStream();
   if (role === 'host' && !hostAudioStream) throw new Error('Không có luồng âm thanh để chia sẻ.');
 
@@ -800,7 +800,7 @@ async function callRoomAPI(functionName, params = {}) {
     const client = window.getNearbySupabaseClient?.();
 
     if (!client) {
-        throw new Error("Bạn cần đăng nhập Supabase.");
+        throw new Error("Bạn cần đăng nhập tài khoản SpotiSix.");
     }
 
     const { data, error } = await client.rpc(
