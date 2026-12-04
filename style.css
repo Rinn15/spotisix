@@ -2326,13 +2326,13 @@ input:focus-visible {
 .privacy-switch[aria-checked="true"] span { transform: translateX(24px); }
 .settings-content { max-width: 900px; padding-top: 26px; }
 .settings-section { padding: 17px 0; border-bottom: 1px solid rgba(255,255,255,.09); }
-.settings-section h2 { margin-bottom: 10px; font-size: 17px; text-align: center; }
+.settings-section h2 { margin-bottom: 10px; font-size: 17px; text-align: left; }
 .setting-row { display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 18px; padding: 9px 0; }
-.setting-row > div { min-width: 0; flex: 1; text-align: center; }
+.setting-row > div { min-width: 0; flex: 1; text-align: left; }
 .setting-row strong { font-size: 13px; font-weight: 600; }
 .setting-row p { margin-top: 5px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
 .setting-select { width: min(240px, 40%); min-width: 135px; padding: 10px 32px 10px 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 9px; background-color: rgba(255,255,255,.09); color: #fff; font: inherit; font-size: 12px; }
-#view-settings .setting-select { text-align: center; text-align-last: center; }
+#view-settings .setting-select { text-align: left; text-align-last: left; }
 .setting-select option { background: #22252b; color: #fff; }
 
 @media (max-width: 680px) {
