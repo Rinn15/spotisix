@@ -65,7 +65,9 @@ export function normalizeMusicMoods(value) {
   const values = Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : [value];
   const moods = [];
   for (const value of values) {
-    const mood = String(value || '').trim().toLowerCase();
+    let mood = String(value || '').trim().toLowerCase();
+    if (mood === 'relaxing') mood = 'chill';
+    if (mood === 'bad') mood = 'sad';
     if (!allowedMusicMoods.has(mood)) throw new Error('Mood không hợp lệ.');
     if (!moods.includes(mood)) moods.push(mood);
   }

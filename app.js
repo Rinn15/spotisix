@@ -713,8 +713,21 @@ function getTrackMoodIds(song) {
   if (song?.mood) values.push(song.mood);
   return [...new Set(values.map(value => {
     const id = String(value || '').trim().toLowerCase();
-    return id === 'bad' ? 'sad' : id;
-  }).filter(Boolean))];
+    if (id === 'bad') return 'sad';
+    if (id === 'relaxing') return 'chill';
+    return id;
+  }).filter(id => ['chill', 'focus', 'energy', 'sad', 'romantic'].includes(id)))];
+}
+
+function normalizeOutgoingMoodIds(values) {
+  if (!Array.isArray(values)) return [];
+  const allowed = new Set(['chill', 'focus', 'energy', 'sad', 'romantic']);
+  return [...new Set(values.map(value => {
+    const id = String(value || '').trim().toLowerCase();
+    if (id === 'bad') return 'sad';
+    if (id === 'relaxing') return 'chill';
+    return id;
+  }).filter(id => allowed.has(id)))];
 }
 
 function applyTrackMoodOverrides(overrides) {
@@ -769,8 +782,10 @@ async function saveTrackMoods(event) {
   const song = songs[currentMoodEditSongIndex];
   const status = document.getElementById('track-mood-status');
   const saveButton = document.querySelector('#track-mood-form button[type="submit"]');
-  const moods = [...document.querySelectorAll('#track-mood-options input:checked')]
-    .map(input => input.value);
+  const moods = normalizeOutgoingMoodIds(
+    [...document.querySelectorAll('#track-mood-options input:checked')]
+      .map(input => input.value)
+  );
 
   if (!song?.publishedTrackId) {
     status.textContent = 'Không tìm thấy bài hát cần chỉnh mood.';
@@ -852,8 +867,8 @@ async function removeTrackFromMood(event, songIndex, moodId) {
     return;
   }
 
-  const currentMoods = getTrackMoodIds(song);
-  const remainingMoods = currentMoods.filter(id => id !== mood.id);
+  const currentMoods = normalizeOutgoingMoodIds(getTrackMoodIds(song));
+  const remainingMoods = normalizeOutgoingMoodIds(currentMoods.filter(id => id !== mood.id));
   if (remainingMoods.length === currentMoods.length) return;
 
   const button = event?.currentTarget;
@@ -997,7 +1012,7 @@ async function addSelectedTrackToMood(event) {
     return;
   }
 
-  const moods = getTrackMoodIds(song);
+  const moods = normalizeOutgoingMoodIds(getTrackMoodIds(song));
   if (!moods.includes(mood.id)) moods.push(mood.id);
 
   saveButton.disabled = true;

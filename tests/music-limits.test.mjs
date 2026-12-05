@@ -60,6 +60,7 @@ test('normalizes legacy single mood and rejects unsupported mood ids', () => {
 test('allows an empty mood update but still validates mood ids and input shape', () => {
   assert.deepEqual(normalizeMusicMoodUpdate([]), []);
   assert.deepEqual(normalizeMusicMoodUpdate([' CHILL ']), ['chill']);
+  assert.deepEqual(normalizeMusicMoodUpdate(['relaxing', 'bad']), ['chill', 'sad']);
   assert.throws(() => normalizeMusicMoodUpdate('chill'), /Danh sách mood/);
   assert.throws(() => normalizeMusicMoodUpdate(['calm']), /Mood/);
 });
