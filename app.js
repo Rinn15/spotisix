@@ -894,7 +894,11 @@ async function removeTrackFromMood(event, songIndex, moodId) {
     song.moods = previousMoods;
     song.mood = previousMood;
     refreshMoodDisplays();
-    showAppToast(error.message || 'Không thể xóa bài hát khỏi mood.');
+    const isNotDeployed =
+      /not found|không tìm thấy/i.test(error.message || '');
+    showAppToast(isNotDeployed
+      ? 'Máy chủ Render chưa được redeploy phiên bản Mood mới. Hãy redeploy API rồi thử lại.'
+      : error.message || 'Không thể xóa bài hát khỏi mood.');
   } finally {
     if (button) button.disabled = false;
   }
