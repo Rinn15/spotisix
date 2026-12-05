@@ -67,7 +67,7 @@ const server = createServer(async (request, response) => {
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
   }
-  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -219,7 +219,7 @@ const server = createServer(async (request, response) => {
     }
 
     const moodUpdatePath = pathname.match(/^\/music\/tracks\/([^/]+)\/moods$/i);
-    if (moodUpdatePath && request.method === 'PATCH') {
+    if (moodUpdatePath && (request.method === 'PATCH' || request.method === 'DELETE')) {
       const session = await getSession(request);
       if (!session) {
         sendJson(response, 401, { error: 'Đăng nhập để chỉnh mood bài hát.' });

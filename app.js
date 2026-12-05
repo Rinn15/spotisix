@@ -842,7 +842,9 @@ function applyResolvedTrackDuration(songIndex, rawDuration) {
 }
 
 async function removeTrackFromMood(event, songIndex, moodId) {
+  event?.preventDefault();
   event?.stopPropagation();
+  event?.stopImmediatePropagation?.();
   const song = songs[songIndex];
   const mood = moodDefinitions.find(item => item.id === moodId);
   if (!mood || !song) {
@@ -856,13 +858,15 @@ async function removeTrackFromMood(event, songIndex, moodId) {
 
   const button = event?.currentTarget;
   if (button) button.disabled = true;
+  const previousMoods = [...(Array.isArray(song.moods) ? song.moods : [])];
+  const previousMood = song.mood;
+  song.moods = remainingMoods;
+  song.mood = remainingMoods[0] || null;
+  refreshMoodDisplays();
 
   const session = getMongoSession();
   const trackKey = getMoodTrackKey(song);
   if (!session?.access_token || !trackKey) {
-    song.moods = remainingMoods;
-    song.mood = remainingMoods[0] || null;
-    refreshMoodDisplays();
     showAppToast(`Đã xóa “${song.title}” khỏi mood ${mood.name}.`);
     if (button) button.disabled = false;
     return;
@@ -871,15 +875,25 @@ async function removeTrackFromMood(event, songIndex, moodId) {
   try {
     const payload = await mongoAuthRequest(
       `/music/tracks/${encodeURIComponent(trackKey)}/moods`,
-      { method: 'PATCH', body: JSON.stringify({ moods: remainingMoods }) },
+      { method: 'DELETE', body: JSON.stringify({ moods: remainingMoods }) },
     );
     if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
 
     song.moods = payload.track.moods || [];
     song.mood = payload.track.mood || null;
     refreshMoodDisplays();
+    try {
+      const refreshed = await mongoAuthRequest('/music/track-moods');
+      applyTrackMoodOverrides(refreshed.overrides || []);
+      refreshMoodDisplays();
+    } catch (refreshError) {
+      console.warn('Không thể làm mới mood bài hát sau khi xóa:', refreshError);
+    }
     showAppToast(`Đã xóa “${song.title}” khỏi mood ${mood.name}.`);
   } catch (error) {
+    song.moods = previousMoods;
+    song.mood = previousMood;
+    refreshMoodDisplays();
     showAppToast(error.message || 'Không thể xóa bài hát khỏi mood.');
   } finally {
     if (button) button.disabled = false;
