@@ -930,103 +930,101 @@
       </header>
       <div class="content-scroll settings-content">
         <div class="settings-content-inner">
-          <section class="settings-section">
-            <h2>Tài khoản</h2>
-            <div class="setting-row">
-              <div><strong>Phương thức đăng nhập</strong>
-                <p>Quản lý thông tin đăng nhập của bạn</p>
-              </div><button class="glass-action" onclick="showView('account')">Sửa ↗</button>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h2>Ngôn ngữ</h2>
-            <div class="setting-row">
-              <div><strong>Ngôn ngữ ứng dụng</strong>
-                <p>Chọn ngôn ngữ hiển thị</p>
-              </div><select class="setting-select" data-setting="language">
-                <option>Tiếng Việt</option>
-                <option>English</option>
-              </select>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h2>Nội dung và phát</h2>
-            <div class="setting-row">
-              <div><strong>Nội dung nhạy cảm</strong>
-                <p>Cho phép hiển thị nội dung có nhãn nhạy cảm</p>
-              </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="explicit"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-            <div class="setting-row">
-              <div><strong>Tự động phát</strong>
-                <p>Tiếp tục phát nội dung tương tự khi hết danh sách</p>
-              </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="autoplay"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-            <div class="setting-row">
-              <div><strong>Chất lượng stream</strong>
-                <p>Chọn chất lượng âm thanh khi phát trực tuyến</p>
-              </div><select class="setting-select" data-setting="stream-quality">
-                <option>Tự động</option>
-                <option>Cao</option>
-                <option>Bình thường</option>
-                <option>Thấp</option>
-              </select>
-            </div>
-            <div class="setting-row">
-              <div><strong>Chất lượng tải xuống</strong>
-                <p>Chất lượng âm thanh ngoại tuyến</p>
-              </div><select class="setting-select" data-setting="download-quality">
-                <option>Cao</option>
-                <option>Bình thường</option>
-                <option>Thấp</option>
-              </select>
-            </div>
-            <div class="setting-row">
-              <div><strong>Tự động điều chỉnh chất lượng</strong>
-                <p>Điều chỉnh theo kết nối mạng</p>
-              </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="auto-quality"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h2>Thư viện và hiển thị</h2>
-            <div class="setting-row">
-              <div><strong>Sử dụng bố cục thư viện rút gọn</strong></div><button class="setting-switch" role="switch"
-                aria-checked="false" data-setting="compact-library"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-            <div class="setting-row">
-              <div><strong>Hiển thị tệp trên thiết bị</strong></div><button class="setting-switch" role="switch"
-                aria-checked="false" data-setting="local-files"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-            <div class="setting-row">
-              <div><strong>Hiển thị bảng đang phát khi nhấn nút phát</strong></div><button class="setting-switch"
-                role="switch" aria-checked="true" data-setting="show-now-playing"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-            <div class="setting-row">
-              <div><strong>Hiển thị thông báo bản phát hành mới</strong></div><button class="setting-switch"
-                role="switch" aria-checked="false" data-setting="release-notifications"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h2>Video và Canvas</h2>
-            <div class="setting-row">
-              <div><strong>Video nhạc</strong>
-                <p>Phát video nhạc khi có sẵn</p>
-              </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="music-videos"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-            <div class="setting-row">
-              <div><strong>Canvas</strong>
-                <p>Hình ảnh động lặp lại khi bài hát đang phát</p>
-              </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="canvas"
-                onclick="toggleSetting(this)"><span></span></button>
-            </div>
-          </section>
+        <section class="settings-section">
+          <h2>Tài khoản</h2>
+          <div class="setting-row">
+            <div><strong>Phương thức đăng nhập</strong>
+              <p>Quản lý thông tin đăng nhập của bạn</p>
+            </div><button class="glass-action" onclick="showView('account')">Sửa ↗</button>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h2>Ngôn ngữ</h2>
+          <div class="setting-row">
+            <div><strong>Ngôn ngữ ứng dụng</strong>
+              <p>Chọn ngôn ngữ hiển thị</p>
+            </div><select class="setting-select" data-setting="language">
+              <option>Tiếng Việt</option>
+              <option>English</option>
+            </select>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h2>Nội dung và phát</h2>
+          <div class="setting-row">
+            <div><strong>Nội dung nhạy cảm</strong>
+              <p>Cho phép hiển thị nội dung có nhãn nhạy cảm</p>
+            </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="explicit"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Tự động phát</strong>
+              <p>Tiếp tục phát nội dung tương tự khi hết danh sách</p>
+            </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="autoplay"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Chất lượng stream</strong>
+              <p>Chọn chất lượng âm thanh khi phát trực tuyến</p>
+            </div><select class="setting-select" data-setting="stream-quality">
+              <option>Tự động</option>
+              <option>Cao</option>
+              <option>Bình thường</option>
+              <option>Thấp</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><strong>Chất lượng tải xuống</strong>
+              <p>Chất lượng âm thanh ngoại tuyến</p>
+            </div><select class="setting-select" data-setting="download-quality">
+              <option>Cao</option>
+              <option>Bình thường</option>
+              <option>Thấp</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><strong>Tự động điều chỉnh chất lượng</strong>
+              <p>Điều chỉnh theo kết nối mạng</p>
+            </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="auto-quality"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h2>Thư viện và hiển thị</h2>
+          <div class="setting-row">
+            <div><strong>Sử dụng bố cục thư viện rút gọn</strong></div><button class="setting-switch" role="switch"
+              aria-checked="false" data-setting="compact-library" onclick="toggleSetting(this)"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Hiển thị tệp trên thiết bị</strong></div><button class="setting-switch" role="switch"
+              aria-checked="false" data-setting="local-files" onclick="toggleSetting(this)"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Hiển thị bảng đang phát khi nhấn nút phát</strong></div><button class="setting-switch"
+              role="switch" aria-checked="true" data-setting="show-now-playing"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Hiển thị thông báo bản phát hành mới</strong></div><button class="setting-switch" role="switch"
+              aria-checked="false" data-setting="release-notifications"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h2>Video và Canvas</h2>
+          <div class="setting-row">
+            <div><strong>Video nhạc</strong>
+              <p>Phát video nhạc khi có sẵn</p>
+            </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="music-videos"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Canvas</strong>
+              <p>Hình ảnh động lặp lại khi bài hát đang phát</p>
+            </div><button class="setting-switch" role="switch" aria-checked="true" data-setting="canvas"
+              onclick="toggleSetting(this)"><span></span></button>
+          </div>
+        </section>
         </div>
       </div>
     </div>

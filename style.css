@@ -2324,7 +2324,21 @@ input:focus-visible {
 .privacy-switch { width: 54px; height: 30px; flex-basis: 54px; margin: 6px 0; }
 .privacy-switch span { top: 4px; left: 4px; width: 20px; height: 20px; }
 .privacy-switch[aria-checked="true"] span { transform: translateX(24px); }
-.settings-content { max-width: 900px; padding-top: 26px; }
+.settings-content {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 26px clamp(24px, 4vw, 48px) 48px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  box-sizing: border-box;
+}
+.settings-content-inner {
+  width: 100%;
+  max-width: 900px;
+  margin-inline: auto;
+}
 .settings-section { padding: 17px 0; border-bottom: 1px solid rgba(255,255,255,.09); }
 .settings-section h2 { margin-bottom: 10px; font-size: 17px; text-align: left; }
 .setting-row { display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 18px; padding: 9px 0; }
