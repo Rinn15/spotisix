@@ -875,7 +875,7 @@ async function removeTrackFromMood(event, songIndex, moodId) {
   try {
     const payload = await mongoAuthRequest(
       `/music/tracks/${encodeURIComponent(trackKey)}/moods`,
-      { method: 'DELETE', body: JSON.stringify({ moods: remainingMoods }) },
+      { method: 'PATCH', body: JSON.stringify({ moods: remainingMoods }) },
     );
     if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
 
