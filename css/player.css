@@ -767,6 +767,12 @@
   background: rgba(255, 114, 114, 0.12);
 }
 
+.mpr-track-row .mpr-remove-mood-btn {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
 .mpr-like-btn.liked {
   color: #1db954;
 }

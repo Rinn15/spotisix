@@ -30,6 +30,11 @@ export default defineConfig({
       const root = process.cwd();
       const tracks = JSON.parse(await readFile(resolve(root, 'music/tracks.json'), 'utf8'));
       if (!Array.isArray(tracks)) throw new Error('music/tracks.json must contain an array');
+      const catalogTrackIds = tracks.map(track => track?.catalogTrackId);
+      if (catalogTrackIds.some(id => typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/i.test(id))
+        || new Set(catalogTrackIds).size !== catalogTrackIds.length) {
+        throw new Error('Every music/tracks.json entry must have a unique catalogTrackId');
+      }
       const mediaAssets = tracks.flatMap(track =>
         ['audioSrc', 'img', 'lrc']
           .map(key => track?.[key])

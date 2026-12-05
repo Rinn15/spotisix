@@ -10,6 +10,7 @@
 // ─── Data & Mood Definitions ─────────────────────────────────────
 let songs = [
   {
+    catalogTrackId: 'quan-son-tuu',
     title: 'Quan Sơn Tửu',
     artist: 'Đẳng Thập Yêu Quân',
     album: 'Nhạc trung',
@@ -200,7 +201,7 @@ let seekingPointerId = null;
 let volumePointerId = null;
 
 // ─── Music library manifest ───────────────────────────────────────
-// Add tracks by editing music/tracks.json; app.js does not need editing.
+// Add tracks with a unique catalogTrackId in music/tracks.json; app.js does not need editing.
 async function loadMusicManifest() {
   try {
     const response = await fetch('./music/tracks.json', { cache: 'no-store' });
@@ -212,8 +213,10 @@ async function loadMusicManifest() {
 
     const validTracks = manifest.filter(track =>
       track && typeof track.title === 'string' && track.title.trim() &&
-      typeof track.artist === 'string' && typeof track.audioSrc === 'string' && track.audioSrc.trim()
+      typeof track.artist === 'string' && typeof track.audioSrc === 'string' && track.audioSrc.trim() &&
+      typeof track.catalogTrackId === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/i.test(track.catalogTrackId)
     ).map(track => ({
+      catalogTrackId: track.catalogTrackId.trim(),
       title: track.title.trim(),
       artist: track.artist.trim() || 'Không rõ nghệ sĩ',
       album: typeof track.album === 'string' && track.album.trim() ? track.album.trim() : 'Bài hát của tôi',
@@ -628,6 +631,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.dispatchEvent(new CustomEvent('spotisix:track-change', {
     detail: { ...songs[state.currentSong] },
   }));
+  songs.forEach((song, index) => {
+    if (!Number.isFinite(Number(song.duration)) || Number(song.duration) <= 0) {
+      resolveMissingTrackDuration(index);
+    }
+  });
   buildUpNext();
   initializeAuth();
   initializeSpotify();
@@ -694,6 +702,12 @@ function isOwnPublishedTrack(song, session = getMongoSession()) {
     && String(song.uploaderId) === String(session.user.id));
 }
 
+function getMoodTrackKey(song) {
+  if (song?.publishedTrackId) return `published:${song.publishedTrackId}`;
+  if (!song?.catalogTrackId || song.localAudioId) return null;
+  return `catalog:${song.catalogTrackId}`;
+}
+
 function getTrackMoodIds(song) {
   const values = Array.isArray(song?.moods) ? [...song.moods] : [];
   if (song?.mood) values.push(song.mood);
@@ -701,6 +715,27 @@ function getTrackMoodIds(song) {
     const id = String(value || '').trim().toLowerCase();
     return id === 'bad' ? 'sad' : id;
   }).filter(Boolean))];
+}
+
+function applyTrackMoodOverrides(overrides) {
+  if (!Array.isArray(overrides)) throw new Error('Dữ liệu mood bài hát không hợp lệ.');
+  const overridesByTrackId = new Map(
+    overrides
+      .filter(item => item && typeof item.track_id === 'string')
+      .map(item => [item.track_id, item]),
+  );
+
+  songs.forEach(song => {
+    const override = overridesByTrackId.get(getMoodTrackKey(song));
+    if (!override) return;
+    if (Array.isArray(override.moods)) {
+      song.moods = [...override.moods];
+      song.mood = override.moods[0] || null;
+    }
+    const duration = Number(override.duration_seconds);
+    if (duration > 0) song.duration = Math.floor(duration);
+  });
+  moodRecommendationCache.clear();
 }
 
 let currentMoodEditSongIndex = null;
@@ -745,12 +780,17 @@ async function saveTrackMoods(event) {
     status.textContent = 'Chọn ít nhất một mood.';
     return;
   }
+  const trackKey = getMoodTrackKey(song);
+  if (!trackKey) {
+    status.textContent = 'Không tìm thấy mã bài hát trên SpotiSix.';
+    return;
+  }
 
   saveButton.disabled = true;
   status.textContent = 'Đang lưu mood…';
   try {
     const payload = await mongoAuthRequest(
-      `/music/tracks/${encodeURIComponent(song.publishedTrackId)}/moods`,
+      `/music/tracks/${encodeURIComponent(trackKey)}/moods`,
       { method: 'PATCH', body: JSON.stringify({ moods }) },
     );
     if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
@@ -770,6 +810,9 @@ async function saveTrackMoods(event) {
 
 function refreshMoodDisplays() {
   moodRecommendationCache.clear();
+  songs.forEach((song, index) => {
+    if (Number(song?.duration) <= 0) resolveMissingTrackDuration(index);
+  });
   renderLocalLibraryTracks();
   renderMoodRecommendations(activeMoodId);
   if (typeof renderPlayerMoodRecs === 'function') renderPlayerMoodRecs(activeMoodId);
@@ -777,13 +820,33 @@ function refreshMoodDisplays() {
   renderHomeDynamicSections();
 }
 
+function applyResolvedTrackDuration(songIndex, rawDuration) {
+  const song = songs[songIndex];
+  const duration = Number(rawDuration);
+  if (!song || !Number.isFinite(duration) || duration <= 0) return;
+
+  const normalizedDuration = Math.floor(duration);
+  if (normalizedDuration <= 0 || song.duration === normalizedDuration) return;
+  song.duration = normalizedDuration;
+  if (song.publishedTrackId) {
+    const session = getMongoSession();
+    if (session?.access_token) {
+      void mongoAuthRequest(
+        `/music/tracks/${encodeURIComponent(`published:${song.publishedTrackId}`)}/duration`,
+        { method: 'PATCH', body: JSON.stringify({ durationSeconds: normalizedDuration }) },
+      ).catch(error => console.warn('Không thể lưu thời lượng bài hát:', error));
+    }
+  }
+  renderActivePlaylist();
+  refreshMoodDisplays();
+}
+
 async function removeTrackFromMood(event, songIndex, moodId) {
   event?.stopPropagation();
   const song = songs[songIndex];
   const mood = moodDefinitions.find(item => item.id === moodId);
-  const session = getMongoSession();
-  if (!mood || !session?.access_token || !isOwnPublishedTrack(song, session)) {
-    showAppToast('Chỉ có thể xóa mood của bài bạn đã đăng lên SpotiSix.');
+  if (!mood || !song) {
+    showAppToast('Không tìm thấy bài hát trong mood.');
     return;
   }
 
@@ -793,9 +856,21 @@ async function removeTrackFromMood(event, songIndex, moodId) {
 
   const button = event?.currentTarget;
   if (button) button.disabled = true;
+
+  const session = getMongoSession();
+  const trackKey = getMoodTrackKey(song);
+  if (!session?.access_token || !trackKey) {
+    song.moods = remainingMoods;
+    song.mood = remainingMoods[0] || null;
+    refreshMoodDisplays();
+    showAppToast(`Đã xóa “${song.title}” khỏi mood ${mood.name}.`);
+    if (button) button.disabled = false;
+    return;
+  }
+
   try {
     const payload = await mongoAuthRequest(
-      `/music/tracks/${encodeURIComponent(song.publishedTrackId)}/moods`,
+      `/music/tracks/${encodeURIComponent(trackKey)}/moods`,
       { method: 'PATCH', body: JSON.stringify({ moods: remainingMoods }) },
     );
     if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
@@ -818,16 +893,16 @@ function openAddTrackToMoodDialog(moodId) {
   const session = getMongoSession();
   if (!mood) return;
   if (!session?.access_token || !session.user?.id) {
-    showAppToast('Đăng nhập để thêm bài hát của bạn vào mood.');
+    showAppToast('Đăng nhập để thêm bài hát vào mood.');
     return;
   }
 
   currentMoodAddId = mood.id;
   document.getElementById('mood-add-track-title').textContent = `Thêm bài hát vào mood ${mood.name}`;
   document.getElementById('mood-add-track-status').textContent = '';
-  const select = document.getElementById('mood-add-track-select');
+  const options = document.getElementById('mood-add-track-options');
   const saveButton = document.querySelector('#mood-add-track-form button[type="submit"]');
-  select.replaceChildren();
+  options.replaceChildren();
 
   const normalizeMoodId = value => {
     const id = String(value || '').trim().toLowerCase();
@@ -836,27 +911,49 @@ function openAddTrackToMoodDialog(moodId) {
   const candidates = songs
     .map((song, index) => ({ song, index }))
     .filter(({ song }) => {
-      if (!isOwnPublishedTrack(song, session)) return false;
+      if (!getMoodTrackKey(song)) return false;
       return !getTrackMoodIds(song).some(value => normalizeMoodId(value) === mood.id);
     });
 
   if (!candidates.length) {
-    const option = document.createElement('option');
-    option.value = '';
-    option.textContent = 'Không còn bài hát nào bạn đã đăng để thêm';
-    option.disabled = true;
-    option.selected = true;
-    select.appendChild(option);
+    const emptyState = document.createElement('p');
+    emptyState.className = 'mood-add-track-empty';
+    emptyState.textContent = 'Không còn bài hát nào chưa có trong mood này.';
+    options.appendChild(emptyState);
   } else {
-    candidates.forEach(({ song, index }) => {
-      const option = document.createElement('option');
-      option.value = String(index);
-      option.textContent = `${song.title} — ${song.artist}`;
-      select.appendChild(option);
+    candidates.forEach(({ song, index }, optionIndex) => {
+      const option = document.createElement('label');
+      option.className = 'mood-add-track-option';
+
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'mood-add-track-song';
+      radio.value = String(index);
+      radio.required = true;
+      radio.checked = optionIndex === 0;
+
+      const cover = document.createElement('img');
+      cover.alt = '';
+      cover.loading = 'lazy';
+      cover.src = song.img || 'album_lumina.jpg';
+      cover.addEventListener('error', () => {
+        if (cover.dataset.fallbackApplied) return;
+        cover.dataset.fallbackApplied = 'true';
+        cover.src = 'album_lumina.jpg';
+      });
+
+      const details = document.createElement('span');
+      details.className = 'mood-add-track-details';
+      const title = document.createElement('strong');
+      title.textContent = song.title || 'Bài hát không tên';
+      const artist = document.createElement('span');
+      artist.textContent = song.artist || 'Không rõ nghệ sĩ';
+      details.append(title, artist);
+      option.append(radio, cover, details);
+      options.appendChild(option);
     });
   }
 
-  select.disabled = candidates.length === 0;
   saveButton.disabled = candidates.length === 0;
   document.getElementById('mood-add-track-dialog').showModal();
 }
@@ -869,15 +966,16 @@ function closeAddTrackToMoodDialog() {
 async function addSelectedTrackToMood(event) {
   event.preventDefault();
   const mood = moodDefinitions.find(item => item.id === currentMoodAddId);
-  const select = document.getElementById('mood-add-track-select');
+  const selectedOption = document.querySelector('#mood-add-track-options input[name="mood-add-track-song"]:checked');
   const status = document.getElementById('mood-add-track-status');
   const saveButton = document.querySelector('#mood-add-track-form button[type="submit"]');
-  const songIndex = Number(select.value);
+  const songIndex = Number(selectedOption?.value);
   const song = songs[songIndex];
   const session = getMongoSession();
+  const trackKey = getMoodTrackKey(song);
 
-  if (!mood || !session?.access_token || !isOwnPublishedTrack(song, session)) {
-    status.textContent = 'Không tìm thấy bài hát hợp lệ trong tài khoản của bạn.';
+  if (!mood || !session?.access_token || !trackKey) {
+    status.textContent = 'Đăng nhập và chọn một bài hát có trên SpotiSix.';
     return;
   }
 
@@ -888,7 +986,7 @@ async function addSelectedTrackToMood(event) {
   status.textContent = 'Đang thêm bài hát vào mood…';
   try {
     const payload = await mongoAuthRequest(
-      `/music/tracks/${encodeURIComponent(song.publishedTrackId)}/moods`,
+      `/music/tracks/${encodeURIComponent(trackKey)}/moods`,
       { method: 'PATCH', body: JSON.stringify({ moods }) },
     );
     if (!payload.track) throw new Error('Máy chủ không trả về thông tin bài hát đã cập nhật.');
@@ -908,9 +1006,7 @@ async function addSelectedTrackToMood(event) {
 
 
 function getMoodTrackIndices(moodId, filterTag = 'Tất cả') {
-  // Chỉ lấy bài hát thực sự có Mood tương ứng.
-  // Hỗ trợ cả bài mẫu dùng `mood`, bài mới dùng `moods`,
-  // và bài đăng công khai từ Supabase.
+  // Return every matching platform track; recommendation cards must not cap the mood library.
   const normalizeMoodId = value => {
     const id = String(value || '').trim().toLowerCase();
     // Một số dữ liệu cũ dùng "bad" để chỉ Mood buồn; ID chuẩn trên web là "sad".
@@ -946,11 +1042,11 @@ function getMoodTrackIndices(moodId, filterTag = 'Tất cả') {
   const offset = moodShuffleOffsets.get(moodId) || 0;
   const cacheKey = `${moodId}:${filterTag}:${offset}:${songCount}`;
   if (moodRecommendationCache.has(cacheKey)) return [...moodRecommendationCache.get(cacheKey)];
-  const diverseIndices = window.SpotisixRecommendations
-    ? window.SpotisixRecommendations.getDiverseIndices(indices.map(({ index }) => index), { limit: 8, offset })
-    : indices.map(({ index }) => index).slice(0, 8);
-  moodRecommendationCache.set(cacheKey, diverseIndices);
-  return [...diverseIndices];
+  const allIndices = indices.map(({ index }) => index);
+  const rotation = allIndices.length ? offset % allIndices.length : 0;
+  const orderedIndices = [...allIndices.slice(rotation), ...allIndices.slice(0, rotation)];
+  moodRecommendationCache.set(cacheKey, orderedIndices);
+  return [...orderedIndices];
 }
 
 function getMoodTrackAlbumLabel(song) {
@@ -1197,7 +1293,7 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
           <span>Trộn bài</span>
         </button>
-        <button class="mood-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${mood.id}')" title="Thêm bài hát bạn đã đăng vào mood này">
+        <button class="mood-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${mood.id}')" title="Thêm bài hát trên SpotiSix vào mood này">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
           <span>Thêm bài hát</span>
         </button>
@@ -1241,7 +1337,6 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
     if (!song) return;
     const isPlayingThis = songIdx === state.currentSong && state.isPlaying;
     const isLiked = state.likedSongs.has(songIdx);
-    const canRemoveFromMood = isOwnPublishedTrack(song);
     const row = document.createElement('div');
     row.className = `track-item mood-track-row ${songIdx === state.currentSong ? 'playing' : ''}`;
     row.dataset.songIndex = String(songIdx);
@@ -1270,7 +1365,7 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
           ${song.tags?.[0] || '#' + mood.name.split(' ')[0]}
         </span>
       </div>
-      <div class="col-dur">${formatTime(song.duration)}</div>
+      <div class="col-dur">${formatMoodDuration(song.duration)}</div>
       <div class="col-actions" onclick="event.stopPropagation()">
         <button class="mood-like-btn ${isLiked ? 'liked' : ''}" data-song-index="${songIdx}" type="button" onclick="toggleLike(event, ${songIdx})" aria-label="Yêu thích">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3z"/></svg>
@@ -1278,9 +1373,9 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
         <button class="mood-queue-btn" type="button" onclick="addToQueue(event, ${songIdx})" aria-label="Thêm vào hàng chờ" title="Thêm vào danh sách chờ">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        ${canRemoveFromMood ? `<button class="mood-remove-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${mood.id}')" aria-label="Xóa khỏi mood ${mood.name}" title="Xóa bài hát khỏi mood ${mood.name}">
+        <button class="mood-remove-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${mood.id}')" aria-label="Xóa khỏi mood ${mood.name}" title="Xóa bài hát khỏi mood ${mood.name}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
-        </button>` : ''}
+        </button>
       </div>
     `;
 
@@ -1419,7 +1514,7 @@ function renderMoodView() {
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
             <span>Trộn bài</span>
           </button>
-          <button class="mood-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${activeMood.id}')" title="Thêm bài hát bạn đã đăng vào mood này">
+          <button class="mood-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${activeMood.id}')" title="Thêm bài hát trên SpotiSix vào mood này">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
             <span>Thêm bài hát</span>
           </button>
@@ -1448,7 +1543,6 @@ function renderMoodView() {
       if (!song) return '';
       const isPlayingThis = songIdx === state.currentSong && state.isPlaying;
       const isLiked = state.likedSongs.has(songIdx);
-      const canRemoveFromMood = isOwnPublishedTrack(song);
       return `
               <div class="track-item mood-track-row ${songIdx === state.currentSong ? 'playing' : ''}" data-song-index="${songIdx}" onclick="playSong(${songIdx})">
                 <div class="col-num">
@@ -1469,7 +1563,7 @@ function renderMoodView() {
                     ${song.tags?.[0] || '#' + activeMood.name.split(' ')[0]}
                   </span>
                 </div>
-                <div class="col-dur">${formatTime(song.duration)}</div>
+                <div class="col-dur">${formatMoodDuration(song.duration)}</div>
                 <div class="col-actions" onclick="event.stopPropagation()">
                   <button class="mood-like-btn ${isLiked ? 'liked' : ''}" data-song-index="${songIdx}" type="button" onclick="toggleLike(event, ${songIdx})" aria-label="Yêu thích">
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3z"/></svg>
@@ -1477,9 +1571,9 @@ function renderMoodView() {
                   <button class="mood-queue-btn" type="button" onclick="addToQueue(event, ${songIdx})" aria-label="Thêm vào hàng chờ">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
                   </button>
-                  ${canRemoveFromMood ? `<button class="mood-remove-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${activeMood.id}')" aria-label="Xóa khỏi mood ${activeMood.name}" title="Xóa bài hát khỏi mood ${activeMood.name}">
+                  <button class="mood-remove-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${activeMood.id}')" aria-label="Xóa khỏi mood ${activeMood.name}" title="Xóa bài hát khỏi mood ${activeMood.name}">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
-                  </button>` : ''}
+                  </button>
                 </div>
               </div>
             `;
@@ -2883,28 +2977,37 @@ function renderLibraryAlbumsAndArtists() {
 }
 
 async function loadCommunityTracksOnStartup() {
+  let communityTrackCount = 0;
   try {
     const { tracks } = await mongoAuthRequest('/music/tracks');
-    if (Array.isArray(tracks) && tracks.length > 0) {
-      tracks.forEach(track => {
-        addPublishedTrackToPlayer(track);
-      });
-      state.playbackQueue = songs.map((_, i) => i);
-      defaultPlaylists.forEach(pl => {
-        pl.tracks = songs.map((_, i) => i);
-      });
-      renderPlaylistCollections();
-      renderActivePlaylist();
-      renderLocalLibraryTracks();
-      renderHomeDynamicSections();
-      renderLibraryAlbumsAndArtists();
-      renderMoodRecommendations(activeMoodId);
-      renderMoodView();
-      if (typeof initPlayerMoodUI === 'function') initPlayerMoodUI();
-    }
+    if (!Array.isArray(tracks)) throw new Error('Dịch vụ trả về danh sách bài hát không hợp lệ.');
+    tracks.forEach(track => addPublishedTrackToPlayer(track));
+    communityTrackCount = tracks.length;
   } catch (err) {
-    console.warn('Không thể nạp nhạc cộng đồng:', err.message || err);
+    console.warn('Không thể nạp nhạc cộng đồng:', err);
   }
+
+  try {
+    const { overrides } = await mongoAuthRequest('/music/track-moods');
+    applyTrackMoodOverrides(overrides);
+  } catch (err) {
+    console.warn('Không thể nạp mood đã lưu của bài hát:', err);
+  }
+
+  if (communityTrackCount > 0) {
+    state.playbackQueue = songs.map((_, i) => i);
+    defaultPlaylists.forEach(pl => {
+      pl.tracks = songs.map((_, i) => i);
+    });
+  }
+  renderPlaylistCollections();
+  renderActivePlaylist();
+  renderLocalLibraryTracks();
+  renderHomeDynamicSections();
+  renderLibraryAlbumsAndArtists();
+  renderMoodRecommendations(activeMoodId);
+  renderMoodView();
+  if (typeof initPlayerMoodUI === 'function') initPlayerMoodUI();
 }
 
 function showAppToast(message) {
@@ -3175,17 +3278,35 @@ async function resolveAudioDurationSeconds(source) {
 
   return new Promise(resolve => {
     const audio = new Audio();
-    const fallback = () => resolve(0);
+    let settled = false;
+    const finish = duration => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      audio.removeAttribute('src');
+      audio.load();
+      resolve(duration);
+    };
     const onLoaded = () => {
       const duration = Number(audio.duration);
-      resolve(Number.isFinite(duration) && duration > 0 ? Math.floor(duration) : 0);
+      finish(Number.isFinite(duration) && duration > 0 ? Math.floor(duration) : 0);
     };
 
+    const timeoutId = window.setTimeout(() => finish(0), 15000);
     audio.preload = 'metadata';
     audio.addEventListener('loadedmetadata', onLoaded, { once: true });
-    audio.addEventListener('error', fallback, { once: true });
+    audio.addEventListener('durationchange', onLoaded, { once: true });
+    audio.addEventListener('error', () => finish(0), { once: true });
     audio.src = source;
     audio.load();
+  });
+}
+
+function resolveMissingTrackDuration(songIndex) {
+  const song = songs[songIndex];
+  if (!song?.audioSrc || Number(song.duration) > 0) return;
+  void resolveAudioDurationSeconds(song.audioSrc).then(duration => {
+    applyResolvedTrackDuration(songIndex, duration);
   });
 }
 
@@ -3230,17 +3351,7 @@ function addPublishedTrackToPlayer(track) {
     publishedTrackId: track.id,
   }) - 1;
   publishedTrackIndexes.set(track.id, index);
-
-  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    resolveAudioDurationSeconds(audioUrl).then(dur => {
-      if (!dur) return;
-      songs[index].duration = dur;
-      renderActivePlaylist();
-      renderLocalLibraryTracks();
-      renderHomeDynamicSections();
-      renderMoodView();
-    });
-  }
+  resolveMissingTrackDuration(index);
 
   return index;
 }
@@ -4453,12 +4564,10 @@ function updateNativeAudioProgress() {
 function updateNativeAudioDuration() {
   if (sharedRemoteAudio) return;
   const song = songs[state.currentSong];
-  if (!song?.audioSrc || !Number.isFinite(audioPlayer.duration)) return;
-  song.duration = Math.floor(audioPlayer.duration);
+  if (!song?.audioSrc || !Number.isFinite(audioPlayer.duration) || audioPlayer.duration <= 0) return;
+  applyResolvedTrackDuration(state.currentSong, audioPlayer.duration);
   document.getElementById('total-time').textContent = formatTime(song.duration);
   document.getElementById('exp-total-time').textContent = formatTime(song.duration);
-  renderActivePlaylist();
-  renderLocalLibraryTracks();
 }
 
 function updateTrackHighlight() {
@@ -4489,6 +4598,11 @@ function formatTime(secs) {
   const m = Math.floor(secs / 60);
   const s = Math.floor(secs % 60).toString().padStart(2, '0');
   return `${m}:${s}`;
+}
+
+function formatMoodDuration(secs) {
+  const duration = Number(secs);
+  return Number.isFinite(duration) && duration > 0 ? formatTime(duration) : '--:--';
 }
 
 // ─── Build Up Next ────────────────────────────────────────────────

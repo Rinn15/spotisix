@@ -169,7 +169,7 @@ function renderPlayerMoodRecs(moodId) {
           <i class="fa-solid fa-shuffle"></i>
           <span>Trộn bài</span>
         </button>
-        <button class="mpr-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${mood.id}')" title="Thêm bài hát bạn đã đăng vào mood này" aria-label="Thêm bài hát vào mood ${mood.name}">
+        <button class="mpr-action-btn secondary" type="button" onclick="openAddTrackToMoodDialog('${mood.id}')" title="Thêm bài hát trên SpotiSix vào mood này" aria-label="Thêm bài hát vào mood ${mood.name}">
           <i class="fa-solid fa-circle-plus"></i>
           <span>Thêm bài hát</span>
         </button>
@@ -207,8 +207,6 @@ function renderPlayerMoodRecs(moodId) {
     if (!song) return;
     const isPlayingThis = songIdx === currentState.currentSong && currentState.isPlaying;
     const isLiked = currentState.likedSongs?.has?.(songIdx);
-    const canRemoveFromMood = typeof isOwnPublishedTrack === 'function' && isOwnPublishedTrack(song);
-
     const row = document.createElement('div');
     row.className = `mpr-track-row${songIdx === currentState.currentSong ? ' playing' : ''}`;
     row.dataset.songIndex = String(songIdx);
@@ -239,7 +237,7 @@ function renderPlayerMoodRecs(moodId) {
           ${song.tags?.[0] || '#' + mood.name.split(' ')[0]}
         </span>
       </div>
-      <div class="mpr-track-dur">${playerFormatTime(song.duration)}</div>
+      <div class="mpr-track-dur">${playerFormatTrackDuration(song.duration)}</div>
       <div class="mpr-track-actions" onclick="event.stopPropagation()">
         <button class="mpr-like-btn${isLiked ? ' liked' : ''}" data-song-index="${songIdx}" type="button" onclick="playerToggleLike(event, ${songIdx})" aria-label="Yêu thích">
           <i class="fa-solid fa-heart"></i>
@@ -247,9 +245,9 @@ function renderPlayerMoodRecs(moodId) {
         <button class="mpr-queue-btn" type="button" onclick="playerAddToQueue(event, ${songIdx})" aria-label="Thêm vào hàng chờ">
           <i class="fa-solid fa-plus"></i>
         </button>
-        ${canRemoveFromMood ? `<button class="mpr-remove-mood-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${mood.id}')" aria-label="Xóa khỏi mood ${mood.name}" title="Xóa bài hát khỏi mood ${mood.name}">
+        <button class="mpr-remove-mood-btn" type="button" onclick="removeTrackFromMood(event, ${songIdx}, '${mood.id}')" aria-label="Xóa khỏi mood ${mood.name}" title="Xóa bài hát khỏi mood ${mood.name}">
           <i class="fa-solid fa-minus"></i>
-        </button>` : ''}
+        </button>
       </div>
     `;
 
@@ -301,6 +299,11 @@ function playerFormatTime(seconds) {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function playerFormatTrackDuration(seconds) {
+  const duration = Number(seconds);
+  return Number.isFinite(duration) && duration > 0 ? playerFormatTime(duration) : '--:--';
 }
 
 // ─── Action Handlers ─────────────────────────────────────────────

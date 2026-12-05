@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { MongoClient } from 'mongodb';
 import { hashPassword, verifyPassword } from './passwords.mjs';
+import { applyMoodOverride, resolveMoodTrackReference, updateTrackMoodOverride } from './music-moods.mjs';
 import {
   MAX_GLOBAL_MUSIC_BYTES,
   MAX_DAILY_MUSIC_UPLOADS,
@@ -31,9 +33,17 @@ const database = client.db(databaseName);
 const users = database.collection('users');
 const sessions = database.collection('sessions');
 const publishedTracks = database.collection('published_tracks');
+const trackMoodOverrides = database.collection('track_mood_overrides');
 const musicUsage = database.collection('music_usage');
 const musicUploadAttempts = database.collection('music_upload_attempts');
 const musicUploadSecret = process.env.MUSIC_UPLOAD_SECRET || '';
+const musicManifest = JSON.parse(await readFile(new URL('../music/tracks.json', import.meta.url), 'utf8'));
+if (!Array.isArray(musicManifest)) throw new Error('music/tracks.json must contain an array of tracks.');
+const catalogTrackIds = new Set(musicManifest.map(track => String(track?.catalogTrackId || '').trim()));
+if (catalogTrackIds.size !== musicManifest.length
+  || [...catalogTrackIds].some(id => !/^[a-z0-9][a-z0-9-]{0,63}$/i.test(id))) {
+  throw new Error('music/tracks.json must contain unique catalogTrackId values.');
+}
 
 await client.connect();
 await Promise.all([
@@ -148,6 +158,20 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    if (pathname === '/music/track-moods' && request.method === 'GET') {
+      const overrides = await trackMoodOverrides.find({}, {
+        projection: { moods: 1, duration_seconds: 1 },
+      }).toArray();
+      sendJson(response, 200, {
+        overrides: overrides.map(({ _id, moods, duration_seconds }) => ({
+          track_id: _id,
+          moods,
+          duration_seconds,
+        })),
+      });
+      return;
+    }
+
     if (pathname === '/music/tracks' && request.method === 'GET') {
       const url = new URL(request.url || '/', 'http://localhost');
       const query = url.searchParams.get('q')?.trim() || '';
@@ -178,13 +202,23 @@ const server = createServer(async (request, response) => {
           },
         })
         .sort({ created_at: -1 })
-        .limit(query ? 30 : 100)
         .toArray();
-      sendJson(response, 200, { tracks: tracks.map(toPublicTrack) });
+      const overrides = tracks.length
+        ? await trackMoodOverrides.find({
+          _id: { $in: tracks.map(track => `published:${track._id}`) },
+        }, { projection: { moods: 1 } }).toArray()
+        : [];
+      const overridesById = new Map(overrides.map(override => [override._id, override]));
+      sendJson(response, 200, {
+        tracks: tracks.map(track => toPublicTrack(
+          track,
+          overridesById.get(`published:${track._id}`),
+        )),
+      });
       return;
     }
 
-    const moodUpdatePath = pathname.match(/^\/music\/tracks\/([0-9a-f-]{36})\/moods$/i);
+    const moodUpdatePath = pathname.match(/^\/music\/tracks\/([^/]+)\/moods$/i);
     if (moodUpdatePath && request.method === 'PATCH') {
       const session = await getSession(request);
       if (!session) {
@@ -201,26 +235,67 @@ const server = createServer(async (request, response) => {
         return;
       }
 
-      const trackFilter = {
-        _id: moodUpdatePath[1],
-        uploader_id: session.user.id,
-        status: 'published',
-      };
-      const updateDocument = { $set: { moods } };
-      if (moods.length) updateDocument.$set.mood = moods[0];
-      else updateDocument.$unset = { mood: '' };
-      const update = await publishedTracks.updateOne(trackFilter, updateDocument);
-      if (!update.matchedCount) {
-        sendJson(response, 404, { error: 'Không tìm thấy bài hát hoặc bạn không có quyền chỉnh mood.' });
+      const reference = resolveMoodTrackReference(moodUpdatePath[1], catalogTrackIds);
+      if (!reference) {
+        sendJson(response, 404, { error: 'Không tìm thấy bài hát trên SpotiSix.' });
         return;
       }
 
-      const track = await publishedTracks.findOne(trackFilter);
+      const track = await updateTrackMoodOverride({
+        publishedTracks,
+        trackMoodOverrides,
+        reference,
+        moods,
+        updatedBy: session.user.id,
+      });
       if (!track) {
         sendJson(response, 404, { error: 'Bài hát không còn trong thư viện.' });
         return;
       }
-      sendJson(response, 200, { track: toPublicTrack(track) });
+      sendJson(response, 200, { track });
+      return;
+    }
+
+    const durationUpdatePath = pathname.match(/^\/music\/tracks\/([^/]+)\/duration$/i);
+    if (durationUpdatePath && request.method === 'PATCH') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Đăng nhập để lưu thời lượng bài hát.' });
+        return;
+      }
+
+      const reference = resolveMoodTrackReference(durationUpdatePath[1], catalogTrackIds);
+      if (!reference) {
+        sendJson(response, 404, { error: 'Không tìm thấy bài hát trên SpotiSix.' });
+        return;
+      }
+
+      const body = await readJson(request);
+      const durationSeconds = Number(body.durationSeconds);
+      if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 86400) {
+        sendJson(response, 400, { error: 'Thời lượng bài hát không hợp lệ.' });
+        return;
+      }
+      const normalizedDuration = Math.floor(durationSeconds);
+
+      if (reference.type === 'published') {
+        const result = await publishedTracks.updateOne(
+          { _id: reference.id, status: 'published' },
+          { $set: { duration_seconds: normalizedDuration } },
+        );
+        if (!result.matchedCount) {
+          sendJson(response, 404, { error: 'Bài hát không còn trong thư viện.' });
+          return;
+        }
+      } else {
+        await trackMoodOverrides.updateOne(
+          { _id: reference.key },
+          { $set: { duration_seconds: normalizedDuration, updated_at: new Date(), updated_by: session.user.id } },
+          { upsert: true },
+        );
+      }
+
+      sendJson(response, 200, { durationSeconds: normalizedDuration });
       return;
     }
 
@@ -520,8 +595,8 @@ async function reserveDailyUpload(userId) {
   return result.modifiedCount === 1;
 }
 
-function toPublicTrack(track) {
-  return {
+function toPublicTrack(track, moodOverride = null) {
+  const publicTrack = {
     id: track._id,
     uploader_id: track.uploader_id,
     title: track.title,
@@ -536,6 +611,7 @@ function toPublicTrack(track) {
     activity: track.activity,
     created_at: track.created_at,
   };
+  return applyMoodOverride(publicTrack, moodOverride);
 }
 
 function normalizeSearchText(value) {

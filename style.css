@@ -2324,8 +2324,7 @@ input:focus-visible {
 .privacy-switch { width: 54px; height: 30px; flex-basis: 54px; margin: 6px 0; }
 .privacy-switch span { top: 4px; left: 4px; width: 20px; height: 20px; }
 .privacy-switch[aria-checked="true"] span { transform: translateX(24px); }
-.settings-content { width: 100%; max-width: none; padding: 0; }
-.settings-content-inner { width: 100%; max-width: 900px; margin: 0 auto; padding: 26px 0 32px; }
+.settings-content { max-width: 900px; padding-top: 26px; }
 .settings-section { padding: 17px 0; border-bottom: 1px solid rgba(255,255,255,.09); }
 .settings-section h2 { margin-bottom: 10px; font-size: 17px; text-align: left; }
 .setting-row { display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 18px; padding: 9px 0; }
@@ -2414,7 +2413,7 @@ input:focus-visible {
   .setting-row strong { font-size: 12px; }
   .setting-row p { max-width: 50vw; }
   .setting-select { width: 40%; min-width: 125px; }
-  .settings-content-inner { padding-inline: 18px; }
+  .settings-content { padding-inline: 18px; }
   .topbar-right { padding-right: 42px; }
   .account-view .topbar, #view-search .topbar { padding-right: 60px; }
 }
@@ -3025,6 +3024,54 @@ body.queue-hidden .queue-panel { display: none; }
   font-size: 13px;
 }
 .playlist-dialog select:focus { outline: 2px solid #fff; outline-offset: 1px; }
+.mood-add-track-label { font-size: 12px; font-weight: 600; }
+.mood-add-track-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(44vh, 340px);
+  overflow: auto;
+  padding: 2px;
+}
+.mood-add-track-option {
+  display: grid;
+  grid-template-columns: 18px 46px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 9px;
+  background: rgba(255,255,255,.035);
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease;
+}
+.mood-add-track-option:has(input:checked) {
+  border-color: rgba(30,215,96,.7);
+  background: rgba(30,215,96,.1);
+}
+.mood-add-track-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--sp-green);
+}
+.mood-add-track-option img {
+  width: 46px;
+  height: 46px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #353535;
+}
+.mood-add-track-details { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.mood-add-track-details strong,
+.mood-add-track-details > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mood-add-track-details strong { font-size: 12px; }
+.mood-add-track-details > span { color: #b3b3b3; font-size: 11px; }
+.mood-add-track-empty { margin: 0; padding: 12px; border-radius: 8px; background: rgba(255,255,255,.05); }
 .dialog-close { position: absolute; top: 11px; right: 13px; color: #b3b3b3; font-size: 24px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 8px; }
 .dialog-cancel,
@@ -4224,6 +4271,12 @@ body.queue-hidden .queue-panel { display: none; }
   transform: scale(1.1);
 }
 
+.mood-track-row .mood-remove-btn {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
 .mood-like-btn.liked {
   color: var(--sp-green);
 }
@@ -4569,6 +4622,34 @@ body.queue-hidden .queue-panel { display: none; }
   grid-template-columns: 44px 3fr 2fr 1.4fr 70px 104px !important;
   gap: 12px !important;
   align-items: center !important;
+}
+.mood-track-row .col-actions,
+.mpr-track-row .mpr-track-actions {
+  min-width: 104px;
+}
+.mood-track-row .col-actions > button,
+.mpr-track-row .mpr-track-actions > button {
+  flex: 0 0 30px;
+}
+@media (max-width: 900px) {
+  .mood-track-row {
+    grid-template-columns: 36px minmax(0, 3fr) minmax(0, 1.5fr) 65px 104px !important;
+  }
+  .mpr-track-row {
+    grid-template-columns: 36px minmax(0, 1fr) 64px 104px !important;
+  }
+}
+@media (max-width: 600px) {
+  .mood-track-row {
+    grid-template-columns: 32px minmax(0, 1fr) 104px !important;
+    gap: 8px !important;
+  }
+  .mpr-track-row {
+    grid-template-columns: 30px minmax(0, 1fr) 104px !important;
+  }
+  .mpr-track-row .mpr-track-dur {
+    display: none;
+  }
 }
 
 /* ─── SIDEBAR LIBRARY DIRECT SONGS / ITEMS ───────────────────────── */

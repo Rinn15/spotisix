@@ -1,5 +1,6 @@
 [
   {
+    "catalogTrackId": "quan-son-tuu",
     "title": "Quan Sơn Tửu",
     "artist": "Đẳng Thập Yêu Quân",
     "album": "Nhạc trung",
@@ -18,6 +19,7 @@
     ]
   },
   {
+    "catalogTrackId": "khong-yeu-em-thi-yeu-ai",
     "title": "Không Yêu Em Thì Yêu Ai?",
     "artist": "Vũ., và, Low G",
     "album": "Bảo Tàng Của Nuối Tiếc",
@@ -36,6 +38,7 @@
     ]
   },
   {
+    "catalogTrackId": "vung-ky-uc",
     "title": "Vùng Ký Ức",
     "artist": "Chillies",
     "album": "Vùng Ký Ức",
