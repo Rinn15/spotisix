@@ -103,6 +103,9 @@ const moodDefinitions = [
 
 let activeMoodId = 'chill';
 let activeMoodFilterTag = 'Tất cả';
+let activeProfileUserId = null;
+let profileLoadSequence = 0;
+let ownUploadedTracksRequestId = 0;
 const moodShuffleOffsets = new Map();
 const moodRecommendationCache = new Map();
 window.addEventListener('spotisix:recommendations-updated', () => {
@@ -702,6 +705,225 @@ function isOwnPublishedTrack(song, session = getMongoSession()) {
     && String(song.uploaderId) === String(session.user.id));
 }
 
+function renderUploadedTrackState(container, message, isError = false) {
+  const state = document.createElement('p');
+  state.className = `uploaded-track-state${isError ? ' is-error' : ''}`;
+  state.setAttribute('role', isError ? 'alert' : 'status');
+  state.textContent = message;
+  container.replaceChildren(state);
+}
+
+function renderUploadedTracks(container, tracks, uploaderId) {
+  container.replaceChildren();
+  if (!tracks.length) {
+    renderUploadedTrackState(container, 'Chưa có bài hát nào được đăng.');
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  tracks.forEach(track => {
+    const songIndex = addPublishedTrackToPlayer(track);
+    const song = songs[songIndex];
+    const row = document.createElement('article');
+    row.className = 'uploaded-track-row';
+    row.setAttribute('role', 'listitem');
+
+    const cover = document.createElement('img');
+    cover.className = 'uploaded-track-cover';
+    cover.src = song.img || 'album_lofi.jpg';
+    cover.alt = '';
+    cover.onerror = () => {
+      cover.onerror = null;
+      cover.src = 'album_lofi.jpg';
+    };
+
+    const details = document.createElement('div');
+    details.className = 'uploaded-track-details';
+    const title = document.createElement('strong');
+    title.className = 'uploaded-track-title';
+    title.textContent = song.title;
+    const artist = document.createElement('span');
+    artist.className = 'uploaded-track-artist';
+    artist.textContent = song.artist || 'Người dùng SpotiSix';
+    const moods = document.createElement('div');
+    moods.className = 'uploaded-track-moods';
+    const moodIds = getTrackMoodIds(song);
+    if (moodIds.length) {
+      moodIds.forEach(moodId => {
+        const mood = moodDefinitions.find(definition => definition.id === moodId);
+        const tag = document.createElement('span');
+        tag.className = 'uploaded-track-mood';
+        tag.textContent = mood ? `${mood.emoji} ${mood.name}` : moodId;
+        moods.appendChild(tag);
+      });
+    } else {
+      const noMood = document.createElement('span');
+      noMood.className = 'uploaded-track-mood';
+      noMood.textContent = 'Chưa gắn mood';
+      moods.appendChild(noMood);
+    }
+    details.append(title, artist, moods);
+
+    const duration = document.createElement('span');
+    duration.className = 'uploaded-track-duration';
+    duration.textContent = formatMoodDuration(song.duration);
+
+    const actions = document.createElement('div');
+    actions.className = 'uploaded-track-actions';
+    const playButton = document.createElement('button');
+    playButton.type = 'button';
+    playButton.className = 'uploaded-track-action';
+    playButton.textContent = '▶ Phát';
+    playButton.setAttribute('aria-label', `Phát ${song.title}`);
+    playButton.addEventListener('click', () => playSong(songIndex));
+    actions.appendChild(playButton);
+
+    if (uploaderId) {
+      const profileButton = document.createElement('button');
+      profileButton.type = 'button';
+      profileButton.className = 'uploaded-track-action';
+      profileButton.textContent = 'Hồ sơ';
+      profileButton.setAttribute('aria-label', `Xem hồ sơ của ${song.artist}`);
+      profileButton.addEventListener('click', () => openUploaderProfile(uploaderId));
+      actions.appendChild(profileButton);
+    }
+
+    if (isOwnPublishedTrack(song)) {
+      const editButton = document.createElement('button');
+      editButton.type = 'button';
+      editButton.className = 'uploaded-track-action';
+      editButton.textContent = 'Sửa mood';
+      editButton.setAttribute('aria-label', `Sửa mood cho ${song.title}`);
+      editButton.addEventListener('click', () => openTrackMoodDialog(songIndex));
+      actions.appendChild(editButton);
+    }
+
+    row.append(cover, details, duration, actions);
+    fragment.appendChild(row);
+  });
+  container.appendChild(fragment);
+}
+
+async function loadOwnUploadedTracks() {
+  const section = document.getElementById('community-account-tracks');
+  const container = document.getElementById('community-uploaded-tracks');
+  const uploaderId = getMongoSession()?.user?.id;
+  const requestId = ++ownUploadedTracksRequestId;
+  if (!section || !container) return [];
+  if (!mongoAuthConfig?.endpoint || !uploaderId) {
+    section.hidden = true;
+    container.replaceChildren();
+    return [];
+  }
+
+  section.hidden = Boolean(document.getElementById('search-input')?.value.trim());
+  renderUploadedTrackState(container, 'Đang tải bài hát đã đăng…');
+  try {
+    const params = new URLSearchParams({ uploaderId: String(uploaderId) });
+    const payload = await mongoAuthRequest(`/music/tracks?${params}`);
+    if (requestId !== ownUploadedTracksRequestId) return null;
+    if (!Array.isArray(payload.tracks)) throw new Error('Danh sách bài hát trả về không hợp lệ.');
+    renderUploadedTracks(container, payload.tracks, uploaderId);
+    return payload.tracks;
+  } catch (error) {
+    if (requestId !== ownUploadedTracksRequestId) return null;
+    renderUploadedTrackState(
+      container,
+      `Không thể tải bài hát đã đăng: ${error.message || 'Lỗi kết nối máy chủ.'}`,
+      true,
+    );
+    return null;
+  }
+}
+
+async function loadAccountProfile(uploaderId, navigate = true) {
+  const normalizedId = String(uploaderId || '').trim();
+  if (!normalizedId) return;
+  const requestId = ++profileLoadSequence;
+  activeProfileUserId = normalizedId;
+  const isOwner = String(getMongoSession()?.user?.id || '') === normalizedId;
+  const profileName = document.querySelector('#view-profile .profile-hero .user-name');
+  const profileAvatar = document.querySelector('#view-profile .profile-large-avatar');
+  const profileEyebrow = document.getElementById('profile-eyebrow');
+  const profileSubtitle = document.getElementById('profile-subtitle');
+  const profileTracks = document.getElementById('profile-uploaded-tracks');
+  const profileTitle = document.getElementById('profile-published-title');
+
+  if (navigate) {
+    showView('profile');
+    document.querySelector('#view-profile .content-scroll')?.scrollTo(0, 0);
+  }
+  document.querySelectorAll('#view-profile [data-profile-owner-only]').forEach(section => {
+    section.classList.toggle('hidden', !isOwner);
+  });
+  profileEyebrow.textContent = isOwner ? 'HỒ SƠ CỦA BẠN' : 'HỒ SƠ SPOTISIX';
+  profileTitle.textContent = isOwner ? 'Bài hát bạn đã đăng' : 'Bài hát đã đăng';
+  profileSubtitle.textContent = isOwner ? 'Thành viên SpotiSix' : 'Nghệ sĩ SpotiSix';
+  profileName.textContent = isOwner
+    ? getMongoSession()?.user?.user_metadata?.display_name || 'Người dùng SpotiSix'
+    : 'Đang tải hồ sơ…';
+  profileAvatar.textContent = profileName.textContent.trim().charAt(0).toUpperCase() || 'S';
+  renderUploadedTrackState(profileTracks, 'Đang tải bài hát đã đăng…');
+
+  if (!mongoAuthConfig?.endpoint) {
+    renderUploadedTrackState(profileTracks, 'Hồ sơ nhạc công khai chưa được cấu hình.', true);
+    return;
+  }
+
+  try {
+    const encodedId = encodeURIComponent(normalizedId);
+    const [profilePayload, tracksPayload] = await Promise.all([
+      mongoAuthRequest(`/users/${encodedId}/profile`),
+      mongoAuthRequest(`/music/tracks?${new URLSearchParams({ uploaderId: normalizedId })}`),
+    ]);
+    if (requestId !== profileLoadSequence || activeProfileUserId !== normalizedId) return;
+    if (!profilePayload.user || !Array.isArray(tracksPayload.tracks)) {
+      throw new Error('Dữ liệu hồ sơ hoặc danh sách bài hát không hợp lệ.');
+    }
+    const displayName = profilePayload.user.displayName || 'Người dùng SpotiSix';
+    profileName.textContent = displayName;
+    profileAvatar.textContent = displayName.trim().charAt(0).toUpperCase() || 'S';
+    renderUploadedTracks(profileTracks, tracksPayload.tracks, normalizedId);
+  } catch (error) {
+    if (requestId !== profileLoadSequence || activeProfileUserId !== normalizedId) return;
+    renderUploadedTrackState(
+      profileTracks,
+      `Không thể tải hồ sơ: ${error.message || 'Lỗi kết nối máy chủ.'}`,
+      true,
+    );
+  }
+}
+
+function openOwnProfile() {
+  const userId = getMongoSession()?.user?.id;
+  if (userId) {
+    void loadAccountProfile(userId);
+    return;
+  }
+
+  activeProfileUserId = null;
+  showView('profile');
+  document.querySelectorAll('#view-profile [data-profile-owner-only]').forEach(section => {
+    section.classList.remove('hidden');
+  });
+  renderUploadedTrackState(
+    document.getElementById('profile-uploaded-tracks'),
+    'Đăng nhập bằng tài khoản SpotiSix để xem bài hát đã đăng.',
+  );
+}
+
+function openUploaderProfile(uploaderId) {
+  void loadAccountProfile(uploaderId);
+}
+
+async function refreshOwnUploadedTracks() {
+  await loadOwnUploadedTracks();
+  const userId = getMongoSession()?.user?.id;
+  if (userId && activeProfileUserId === String(userId)) {
+    await loadAccountProfile(userId, false);
+  }
+}
+
 function getMoodTrackKey(song) {
   if (song?.publishedTrackId) return `published:${song.publishedTrackId}`;
   if (!song?.catalogTrackId || song.localAudioId) return null;
@@ -814,6 +1036,7 @@ async function saveTrackMoods(event) {
     song.mood = payload.track.mood;
     closeTrackMoodDialog();
     refreshMoodDisplays();
+    await refreshOwnUploadedTracks();
     showAppToast('Đã cập nhật mood cho bài hát.');
   } catch (error) {
     status.textContent = error.message || 'Không thể cập nhật mood.';
@@ -3028,6 +3251,7 @@ async function loadCommunityTracksOnStartup() {
   renderLocalLibraryTracks();
   renderHomeDynamicSections();
   renderLibraryAlbumsAndArtists();
+  await loadOwnUploadedTracks();
   renderMoodRecommendations(activeMoodId);
   renderMoodView();
   if (typeof initPlayerMoodUI === 'function') initPlayerMoodUI();
@@ -3229,6 +3453,7 @@ async function publishAudioFiles(fileList) {
     renderLocalLibraryTracks();
     renderHomeDynamicSections();
     renderLibraryAlbumsAndArtists();
+    await refreshOwnUploadedTracks();
     const message = `Đã đăng ${validFiles.length} bài lên thư viện SpotiSix cho mọi người.`;
     setUploadStatus(message);
     showAppToast(message);
@@ -3557,6 +3782,18 @@ async function initializeAuth() {
 function setAuthSession(session) {
   const authenticated = Boolean(session?.user);
   window.getSpotiSixUserKey = () => session?.user?.id || '';
+  const uploadedTracksSection = document.getElementById('community-account-tracks');
+  const uploadedTracksContainer = document.getElementById('community-uploaded-tracks');
+  if (uploadedTracksSection) {
+    uploadedTracksSection.hidden = !(authenticated && mongoAuthConfig?.endpoint);
+  }
+  if (authenticated && mongoAuthConfig?.endpoint && uploadedTracksContainer) {
+    renderUploadedTrackState(uploadedTracksContainer, 'Đang tải bài hát đã đăng…');
+  }
+  if (!authenticated) {
+    activeProfileUserId = null;
+    profileLoadSequence++;
+  }
   const nearbyName = session?.user?.user_metadata?.display_name || session?.user?.email?.split('@')[0] || '';
   window.setNearbyIdentity?.(nearbyName);
   window.getNearbySupabaseClient = () => supabaseClient;
@@ -4743,8 +4980,12 @@ function escapeSearchHtml(str) {
 function handleSearch(q) {
   const container = document.getElementById('search-results-container');
   const uploadPanel = document.querySelector('#view-search .community-music-panel');
+  const accountTracksSection = document.getElementById('community-account-tracks');
   const results = document.getElementById('search-results');
   q = q.trim();
+  if (accountTracksSection) {
+    accountTracksSection.hidden = Boolean(q) || !getMongoSession()?.user?.id;
+  }
   if (!q) {
     clearTimeout(spotifySearchTimeout);
     spotifySearchRequestId++;
@@ -4876,6 +5117,17 @@ async function searchPublishedTracks(query, requestId, rawQuery = '') {
       duration.className = 'track-duration';
       duration.textContent = formatTime(song.duration);
       row.append(cover, details, duration);
+      if (track.uploader_id) {
+        const profileButton = document.createElement('button');
+        profileButton.type = 'button';
+        profileButton.className = 'uploaded-track-action search-track-profile';
+        profileButton.textContent = 'Hồ sơ nghệ sĩ';
+        profileButton.addEventListener('click', event => {
+          event.stopPropagation();
+          openUploaderProfile(track.uploader_id);
+        });
+        row.appendChild(profileButton);
+      }
       section.appendChild(row);
     });
   } catch (error) {
