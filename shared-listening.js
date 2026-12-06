@@ -40,13 +40,13 @@ let hostAudioStream = null;
 let hostStateTimer = null;
 let hostPersistenceTimer = null;
 let hostRoomJoinPromise = null;
-let guestClockTimer = null;
 let roomLocation = null;
+let lastHostPlaybackRevision = 0;
 let lastHostPlaybackTimestamp = -Infinity;
 let distanceCheckInProgress = false;
 let distanceLimitTriggered = false;
-const pendingClockPings = new Map();
-const clockSync = { offsetMs: 0, rttMs: null, samples: 0 };
+const clockSync = { offsetMs: 0, rttMs: null, samples: 0, offsets: [], rtts: [] };
+let hostPlaybackAnchor = null;
 let roomRestorePromise = null;
 
 window.addEventListener('spotisix:room-transport-error', event => {
@@ -297,17 +297,16 @@ window.leaveSharedListening = async function leaveSharedListening() {
     }
   window.clearInterval(hostStateTimer);
   window.clearInterval(hostPersistenceTimer);
-  window.clearInterval(guestClockTimer);
   hostStateTimer = null;
   hostPersistenceTimer = null;
-  guestClockTimer = null;
-  pendingClockPings.clear();
   roomLocation = null;
   distanceCheckInProgress = false;
   distanceLimitTriggered = false;
   clockSync.offsetMs = 0;
   clockSync.rttMs = null;
   clockSync.samples = 0;
+  clockSync.offsets = [];
+  clockSync.rtts = [];
   for (const connection of peerConnections.values()) connection.close();
   peerConnections.clear();
   pendingIceCandidates.clear();
@@ -321,7 +320,9 @@ window.leaveSharedListening = async function leaveSharedListening() {
   roomRole = null;
   roomHostId = null;
   roomHostName = '';
+  lastHostPlaybackRevision = 0;
   lastHostPlaybackTimestamp = -Infinity;
+  hostPlaybackAnchor = null;
   hostAudioStream = null;
   syncAudioButton.classList.add('hidden');
   banner.classList.add('hidden');
@@ -349,7 +350,8 @@ window.requestSharedPlaybackControl = async function requestSharedPlaybackContro
 
 window.addEventListener('spotisix:playback-change', event => {
   if (roomRole === 'host' && roomChannel) {
-    saveCurrentHostSnapshot(event.detail);
+    hostPlaybackAnchor = createHostPlaybackAnchor(event.detail);
+    saveCurrentHostSnapshot(hostPlaybackAnchor);
     if (!hostAudioStream) {
       const track = window.getSharedAudioTrack?.();
       if (track?.audioSrc && track.audioElement?.src) {
@@ -363,7 +365,7 @@ window.addEventListener('spotisix:playback-change', event => {
         }
       }
     }
-    void sendRoomMessage('playback-change', { snapshot: event.detail });
+    void sendRoomMessage('playback-change', { snapshot: hostPlaybackAnchor });
   }
 });
 function makeRoomInviteUrl(roomCode) {
@@ -399,9 +401,20 @@ function getSharedAudioTrackSnapshot() {
     lyrics: track.lyrics || '',
     currentTime: track.currentTime,
     isPlaying: track.isPlaying,
-    // Mốc thời gian của máy Host; Guest dùng để bù thời gian truyền trạng thái.
     timestamp,
-    serverTimestamp: timestamp,
+  };
+}
+
+function createHostPlaybackAnchor(snapshot) {
+  const estimatedServerTime = Date.now() + clockSync.offsetMs;
+  const previousAnchorTime = Number(hostPlaybackAnchor?.anchorServerTime);
+  const anchorServerTime = Number.isFinite(previousAnchorTime)
+    ? Math.max(estimatedServerTime, previousAnchorTime + 1)
+    : estimatedServerTime;
+  return {
+    ...snapshot,
+    anchorPosition: Math.max(0, Number(snapshot.currentTime) || 0),
+    anchorServerTime,
   };
 }
 
@@ -471,7 +484,14 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     p_role: role,
   });
   roomId = requestedRoomId;
+  lastHostPlaybackRevision = 0;
   lastHostPlaybackTimestamp = -Infinity;
+  clockSync.offsets = [];
+  clockSync.rtts = [];
+  clockSync.offsetMs = 0;
+  clockSync.rttMs = 0;
+  clockSync.samples = 0;
+  hostPlaybackAnchor = null;
   if (role === 'host') pendingRoomId = null;
   roomRole = role;
   roomHostId = hostId || null;
@@ -482,6 +502,7 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     request: apiRequest,
   });
   roomChannel = channel;
+  channel.on('server-time', { event: 'sync' }, recordServerClockSample);
   channel.on('presence', { event: 'sync' }, updateRoomBanner);
   channel.on('presence', { event: 'sync' }, () => { void validateRoomDistances(channel); });
   channel.on('presence', { event: 'join' }, () => { void validateRoomDistances(channel); });
@@ -525,37 +546,6 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     const senderPresence = channel.presenceState()[payload.fromId];
     if (!senderPresence?.some(entry => entry.role === 'guest')) return;
     window.applySharedPlaybackControl?.(payload);
-  });
-  channel.on('broadcast', { event: 'clock-ping' }, ({ payload }) => {
-    if (roomRole !== 'host' || !payload?.pingId || !Number.isFinite(payload.clientSentAt)) return;
-    const hostReceivedAt = Date.now();
-    void sendRoomMessage('clock-pong', {
-      pingId: payload.pingId,
-      targetId: payload.clientId,
-      clientSentAt: payload.clientSentAt,
-      hostReceivedAt,
-      hostSentAt: Date.now(),
-    });
-  });
-  channel.on('broadcast', { event: 'clock-pong' }, ({ payload }) => {
-    if (roomRole !== 'guest' || payload?.targetId !== clientId) return;
-    const localReceivedAt = Date.now();
-    const pending = pendingClockPings.get(payload.pingId);
-    if (!pending) return;
-    pendingClockPings.delete(payload.pingId);
-    const roundTrip = Math.max(0,
-      (localReceivedAt - payload.clientSentAt) -
-      (payload.hostSentAt - payload.hostReceivedAt));
-    const offset = ((payload.hostReceivedAt - payload.clientSentAt) +
-      (payload.hostSentAt - localReceivedAt)) / 2;
-    // Làm mượt nhiều mẫu để tránh một gói tin bất thường làm đồng hồ nhảy mạnh.
-    clockSync.offsetMs = clockSync.samples === 0
-      ? offset
-      : clockSync.offsetMs * 0.75 + offset * 0.25;
-    clockSync.rttMs = clockSync.rttMs === null
-      ? roundTrip
-      : clockSync.rttMs * 0.75 + roundTrip * 0.25;
-    clockSync.samples += 1;
   });
   channel.on('broadcast', { event: 'distance-limit' }, ({ payload }) => {
     if (roomRole === 'guest' && payload?.targetId === clientId) {
@@ -604,23 +594,21 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
       window.setSharedListeningRole?.('host');
       const snapshot = getSharedAudioTrackSnapshot();
       if (snapshot) {
-        saveCurrentHostSnapshot(snapshot);
-        await sendRoomMessage('room-state', { snapshot });
+        hostPlaybackAnchor = createHostPlaybackAnchor(snapshot);
+        saveCurrentHostSnapshot(hostPlaybackAnchor);
+        await sendRoomMessage('room-state', { snapshot: hostPlaybackAnchor });
       }
       hostStateTimer = window.setInterval(() => {
-        const currentSnapshot = getSharedAudioTrackSnapshot();
-        if (currentSnapshot) {
-          void sendRoomMessage('playback-state', { snapshot: currentSnapshot });
+        if (hostPlaybackAnchor) {
+          const stableSnapshot = { ...hostPlaybackAnchor };
+          delete stableSnapshot.playbackAction;
+          void sendRoomMessage('playback-state', { snapshot: stableSnapshot });
         }
-      }, 1200);
+      }, 15_000);
       hostPersistenceTimer = window.setInterval(() => {
         const currentSnapshot = getSharedAudioTrackSnapshot();
         if (currentSnapshot) saveCurrentHostSnapshot(currentSnapshot);
       }, 5000);
-    }
-    if (role === 'guest') {
-      void sendClockPing();
-      guestClockTimer = window.setInterval(() => { void sendClockPing(); }, 5000);
     }
     updateRoomBanner();
     await validateRoomDistances(channel);
@@ -645,8 +633,6 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     roomHostName = '';
     hostAudioStream = null;
     roomLocation = null;
-    window.clearInterval(guestClockTimer);
-    guestClockTimer = null;
     banner.classList.add('hidden');
     window.setSharedListeningRole?.(null);
     try {
@@ -748,33 +734,53 @@ async function validateRoomDistances(channel = roomChannel) {
   }
 }
 
-async function sendClockPing() {
-  if (roomRole !== 'guest' || !roomChannel) return;
-  const pingId = globalThis.crypto?.randomUUID?.() || `ping-${Date.now()}-${Math.random()}`;
-  const clientSentAt = Date.now();
-  pendingClockPings.set(pingId, { clientSentAt });
-  // Dọn ping cũ nếu phản hồi bị mất.
-  window.setTimeout(() => pendingClockPings.delete(pingId), 10000);
-  await sendRoomMessage('clock-ping', { pingId, clientId, clientSentAt });
+function recordServerClockSample({ serverNow, requestStartedAt, responseReceivedAt }) {
+  if (![serverNow, requestStartedAt, responseReceivedAt].every(Number.isFinite)) return;
+  const roundTrip = Math.max(0, responseReceivedAt - requestStartedAt);
+  if (roundTrip > 3000) return;
+
+  const offset = serverNow - (requestStartedAt + responseReceivedAt) / 2;
+  clockSync.offsets.push(offset);
+  clockSync.rtts.push(roundTrip);
+  if (clockSync.offsets.length > 9) clockSync.offsets.shift();
+  if (clockSync.rtts.length > 9) clockSync.rtts.shift();
+  clockSync.offsetMs = median(clockSync.offsets);
+  clockSync.rttMs = median(clockSync.rtts);
+  clockSync.samples += 1;
+  window.updateSharedPlaybackClockOffset?.(clockSync.offsetMs);
+  if (roomRole === 'host' || clockSync.samples < 3) {
+    window.dispatchEvent(new CustomEvent('spotisix:shared-sync-diagnostics', {
+      detail: {
+        role: roomRole,
+        state: clockSync.samples < 3 ? 'syncing' : 'clock-synced',
+        offsetMs: clockSync.offsetMs,
+        rttMs: clockSync.rttMs,
+      },
+    }));
+  }
 }
 
-function getLatencyAdjustedSnapshot(snapshot) {
-  if (!snapshot || !Number.isFinite(snapshot.currentTime)) return snapshot;
-  return {
-    ...snapshot,
-    // Chuyển mốc giờ Host sang đồng hồ cục bộ; vị trí được dự đoán ở player.
-    serverTimestamp: (snapshot.serverTimestamp ?? snapshot.timestamp) - clockSync.offsetMs,
-    estimatedNetworkRttMs: clockSync.rttMs,
-  };
+function median(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 function applyGuestPlaybackSnapshot(snapshot, options) {
-  const timestamp = Number.isFinite(snapshot.serverTimestamp)
-    ? snapshot.serverTimestamp
-    : snapshot.timestamp;
-  if (Number.isFinite(timestamp) && timestamp < lastHostPlaybackTimestamp) return;
-  if (Number.isFinite(timestamp)) lastHostPlaybackTimestamp = timestamp;
-  window.applySharedPlaybackSnapshot?.(getLatencyAdjustedSnapshot(snapshot), options);
+  const revision = Number.isSafeInteger(snapshot.revision) ? snapshot.revision : null;
+  if (revision !== null && revision <= lastHostPlaybackRevision) return;
+  const anchorServerTime = Number(snapshot.anchorServerTime ?? snapshot.serverNow);
+  if (Number.isFinite(anchorServerTime) && anchorServerTime < lastHostPlaybackTimestamp) return;
+  if (revision !== null) lastHostPlaybackRevision = revision;
+  if (Number.isFinite(anchorServerTime)) lastHostPlaybackTimestamp = anchorServerTime;
+  window.applySharedPlaybackSnapshot?.({
+    ...snapshot,
+    clockOffsetMs: clockSync.offsetMs,
+    estimatedNetworkRttMs: clockSync.rttMs,
+  }, options);
 }
 
 async function createHostPeerConnection(remoteClientId) {

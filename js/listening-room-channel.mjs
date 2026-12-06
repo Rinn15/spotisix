@@ -9,6 +9,7 @@ export class MongoListeningRoomChannel {
     this.presence = {};
     this.cursor = null;
     this.lastRoomStateId = null;
+    this.lastPlaybackRevision = 0;
     this.active = false;
     this.presencePayload = null;
     this.pollTimer = null;
@@ -77,7 +78,8 @@ export class MongoListeningRoomChannel {
 
   async send(message) {
     try {
-      await this.request(`/listen-rooms/${this.roomCode}/events`, {
+      const requestStartedAt = Date.now();
+      const result = await this.request(`/listen-rooms/${this.roomCode}/events`, {
         method: 'POST',
         body: JSON.stringify({
           client_id: this.clientId,
@@ -85,6 +87,14 @@ export class MongoListeningRoomChannel {
           payload: message.payload,
         }),
       });
+      const responseReceivedAt = Date.now();
+      if (Number.isFinite(result?.serverNow)) {
+        this.emit('server-time', 'sync', {
+          serverNow: result.serverNow,
+          requestStartedAt,
+          responseReceivedAt,
+        });
+      }
       return 'ok';
     } catch (error) {
       return error?.message || 'Không thể gửi dữ liệu đồng bộ phòng.';
@@ -108,35 +118,70 @@ export class MongoListeningRoomChannel {
     this.pollPromise = (async () => {
       const query = new URLSearchParams({ client_id: this.clientId });
       if (this.cursor !== null) query.set('after', String(this.cursor));
+      const requestStartedAt = Date.now();
       const data = await this.request(
         `/listen-rooms/${this.roomCode}/channel?${query.toString()}`,
         { method: 'GET' },
       );
+      const responseReceivedAt = Date.now();
       if (lifecycleId !== this.lifecycleId) return;
+      if (Number.isFinite(data.serverNow)) {
+        this.emit('server-time', 'sync', {
+          serverNow: data.serverNow,
+          requestStartedAt,
+          responseReceivedAt,
+        });
+      }
       this.updatePresence(data.presence || {});
-      const latestTimestamp = getPlaybackTimestamp(data.roomState?.snapshot);
+      const latestSnapshot = data.roomState?.snapshot;
+      const latestRevision = getPlaybackRevision(latestSnapshot);
+      const latestTimestamp = getPlaybackTimestamp(latestSnapshot);
       const events = (data.events || []).filter(event => {
-        if (!['playback-state', 'playback-change', 'room-state'].includes(event.event) ||
-            latestTimestamp === null) return true;
-        const eventTimestamp = getPlaybackTimestamp(event.payload?.snapshot);
+        if (!isPlaybackEvent(event.event)) return true;
+        const eventSnapshot = event.payload?.snapshot;
+        const eventRevision = getPlaybackRevision(eventSnapshot);
+        if (eventRevision !== null && latestRevision !== null) {
+          return eventRevision >= latestRevision;
+        }
+        if (latestTimestamp === null) return true;
+        const eventTimestamp = getPlaybackTimestamp(eventSnapshot);
         return eventTimestamp === null || eventTimestamp >= latestTimestamp;
       });
       for (const event of events) {
+        if (isPlaybackEvent(event.event)) {
+          const revision = getPlaybackRevision(event.payload?.snapshot);
+          if (revision !== null && revision <= this.lastPlaybackRevision) continue;
+          if (revision !== null) this.lastPlaybackRevision = revision;
+        }
         this.emit('broadcast', event.event, { payload: event.payload });
       }
       if (events.some(event => event.id === data.roomState?.id)) {
         this.lastRoomStateId = data.roomState.id;
       }
 
+      if (Number.isSafeInteger(data.cursor)) this.cursor = data.cursor;
+      if (data.roomState?.snapshot && data.roomState.id !== this.lastRoomStateId) {
+        const revision = getPlaybackRevision(data.roomState.snapshot);
+        if (revision === null || revision > this.lastPlaybackRevision) {
+          this.lastRoomStateId = data.roomState.id;
+          if (revision !== null) this.lastPlaybackRevision = revision;
+          this.emit('broadcast', 'room-state', { payload: { snapshot: data.roomState.snapshot } });
+        } else {
+          this.lastRoomStateId = data.roomState.id;
+        }
+      }
+
+      function isPlaybackEvent(event) {
+        return ['playback-state', 'playback-change', 'room-state'].includes(event);
+      }
+      function getPlaybackRevision(snapshot) {
+        return Number.isSafeInteger(snapshot?.revision) ? snapshot.revision : null;
+      }
       function getPlaybackTimestamp(snapshot) {
+        if (Number.isFinite(snapshot?.anchorServerTime)) return snapshot.anchorServerTime;
         if (Number.isFinite(snapshot?.serverTimestamp)) return snapshot.serverTimestamp;
         return Number.isFinite(snapshot?.timestamp) ? snapshot.timestamp : null;
       }
-      if (data.roomState?.snapshot && data.roomState.id !== this.lastRoomStateId) {
-        this.lastRoomStateId = data.roomState.id;
-        this.emit('broadcast', 'room-state', { payload: { snapshot: data.roomState.snapshot } });
-      }
-      if (Number.isSafeInteger(data.cursor)) this.cursor = data.cursor;
     })();
     try {
       await this.pollPromise;

@@ -40,6 +40,11 @@
 .lt-copy-button { color: #1ed760; background: transparent; border: 0; font-weight: 700; cursor: pointer; }
 .lt-invite-url { color: #a7a7a7; font-size: 12px; overflow-wrap: anywhere; }
 .lt-now-playing { display: flex; gap: 16px; align-items: center; }
+.lt-sync-status { color: #a7a7a7; margin: -8px 0 0; font-size: 12px; min-height: 18px; }
+.lt-sync-status[data-state="catching-up"],
+.lt-sync-status[data-state="seeking"],
+.lt-sync-status[data-state="buffering"] { color: #f3c969; }
+.lt-sync-status[data-state="synced"] { color: #1ed760; }
 .lt-track-art { width: 88px; height: 88px; flex: 0 0 88px; display: grid; place-items: center; background: #3b4143 center/cover; border-radius: 10px; color: #1ed760; font-size: 34px; }
 .lt-track-art.has-image { color: transparent; }
 .lt-track-copy small { color: #1ed760; font-size: 10px; font-weight: 800; letter-spacing: .1em; }

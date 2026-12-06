@@ -2,25 +2,33 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const getSharedPlaybackCorrection = require('../js/shared-playback-sync.js');
-const { mergeSharedPlaybackSnapshot } = getSharedPlaybackCorrection;
+const {
+  getSharedPlaybackTargetTime,
+  mergeSharedPlaybackSnapshot,
+  shouldHardSeekSharedPlayback,
+} = getSharedPlaybackCorrection;
 
-test('small playback drift is corrected gently without seeking', () => {
-  assert.deepEqual(getSharedPlaybackCorrection(0.5, true), {
+test('drift under 0.35 seconds remains untouched and small drift uses gentle rate correction', () => {
+  assert.deepEqual(getSharedPlaybackCorrection(0.34, true), {
     seek: false,
-    playbackRate: 1.005,
+    playbackRate: 1,
   });
-  assert.deepEqual(getSharedPlaybackCorrection(-0.5, true), {
+  assert.deepEqual(getSharedPlaybackCorrection(0.35, true), {
     seek: false,
-    playbackRate: 0.995,
+    playbackRate: 1.04,
+  });
+  assert.deepEqual(getSharedPlaybackCorrection(-1.2, true), {
+    seek: false,
+    playbackRate: 0.96,
+  });
+  assert.deepEqual(getSharedPlaybackCorrection(2, true), {
+    seek: false,
+    playbackRate: 1.04,
   });
 });
 
-test('drift beyond the threshold seeks, but drift within it stays smooth', () => {
-  assert.deepEqual(getSharedPlaybackCorrection(2, true), {
-    seek: true,
-    playbackRate: 1,
-  });
-  assert.deepEqual(getSharedPlaybackCorrection(8, true), {
+test('only drift greater than two seconds requests a hard seek', () => {
+  assert.deepEqual(getSharedPlaybackCorrection(2.01, true), {
     seek: true,
     playbackRate: 1,
   });
@@ -28,33 +36,49 @@ test('drift beyond the threshold seeks, but drift within it stays smooth', () =>
     seek: true,
     playbackRate: 1,
   });
-  assert.deepEqual(getSharedPlaybackCorrection(1.5, true), {
+  assert.deepEqual(getSharedPlaybackCorrection(8, false), {
     seek: false,
-    playbackRate: 1.03,
+    playbackRate: 1,
   });
 });
 
-test('explicit changes seek and paused snapshots only seek beyond the threshold', () => {
-  assert.deepEqual(getSharedPlaybackCorrection(3.1, true, true), {
-    seek: true,
-    playbackRate: 1,
-  });
-  assert.deepEqual(getSharedPlaybackCorrection(0.5, true, true), {
-    seek: true,
-    playbackRate: 1,
-  });
-  assert.deepEqual(getSharedPlaybackCorrection(1, false), {
-    seek: false,
-    playbackRate: 1,
-  });
-  assert.deepEqual(getSharedPlaybackCorrection(0.5, false), {
-    seek: false,
-    playbackRate: 1,
-  });
-  assert.deepEqual(getSharedPlaybackCorrection(1.6, false), {
-    seek: true,
-    playbackRate: 1,
-  });
+test('playback target uses server clock offset and a fixed anchor', () => {
+  assert.equal(getSharedPlaybackTargetTime({
+    anchorPosition: 42,
+    anchorServerTime: 10_000,
+    clockOffsetMs: 500,
+    isPlaying: true,
+  }, 12_500), 45);
+  assert.equal(getSharedPlaybackTargetTime({
+    anchorPosition: 42,
+    anchorServerTime: 10_000,
+    clockOffsetMs: 500,
+    isPlaying: false,
+  }, 12_500), 42);
+});
+
+test('hard seek requires ready non-buffering audio and a three-second cooldown', () => {
+  const readyState = {
+    driftSeconds: 2.1,
+    readyState: 2,
+    seeking: false,
+    waiting: false,
+    now: 10_000,
+    lastHardSeekAt: 7_000,
+  };
+  assert.equal(shouldHardSeekSharedPlayback(readyState), true);
+  assert.equal(shouldHardSeekSharedPlayback({ ...readyState, waiting: true }), false);
+  assert.equal(shouldHardSeekSharedPlayback({ ...readyState, seeking: true }), false);
+  assert.equal(shouldHardSeekSharedPlayback({ ...readyState, readyState: 1 }), false);
+  assert.equal(shouldHardSeekSharedPlayback({ ...readyState, lastHardSeekAt: 8_000 }), false);
+  assert.equal(shouldHardSeekSharedPlayback({ ...readyState, driftSeconds: 2 }), false);
+  assert.equal(shouldHardSeekSharedPlayback({ ...readyState, driftSeconds: 0.1, force: true }), true);
+  assert.equal(shouldHardSeekSharedPlayback({
+    ...readyState,
+    driftSeconds: 0.1,
+    force: true,
+    lastHardSeekAt: 8_000,
+  }), false);
 });
 
 test('partial playback snapshots preserve the latest authoritative play state', () => {
