@@ -5630,6 +5630,12 @@ const trackArtworkOverrides = new Map([
   ['haru haru', './music/haru-haru.png'],
   ['thang dien', './music/thang-dien.png'],
   ['golden hour', './music/golden-hour.png'],
+  ['buoc ra di xa', './music/shared-tracks-artwork.png'],
+  ['buoc za di xa', './music/shared-tracks-artwork.png'],
+  ['tim anh ghen', './music/shared-tracks-artwork.png'],
+  ['mua cu roi', './music/shared-tracks-artwork.png'],
+  ['loi song', './music/shared-tracks-artwork.png'],
+  ['lau dai', './music/shared-tracks-artwork.png'],
 ]);
 
 function normalizeSpotifyTrack(track) {

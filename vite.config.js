@@ -23,6 +23,7 @@ const runtimeAssets = [
   'music/haru-haru.png',
   'music/thang-dien.png',
   'music/golden-hour.png',
+  'music/shared-tracks-artwork.png',
   'music/vu-bao-tang-cua-nuoi-tiec.jpeg',
   'album_aurora.jpg',
   'album_jazz.jpg',
