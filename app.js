@@ -1281,22 +1281,23 @@ async function removeTrackFromMood(event, songIndex, moodId) {
   }
 }
 
-let currentMoodAddId = null;
-let selectedMoodAddTrackKeys = new Set();
-let isAddingSelectedMoodTracks = false;
+let currentTrackPickerTarget = null;
+let selectedTrackPickerKeys = new Set();
+let isSavingTrackPickerSelection = false;
 
 function updateMoodAddTrackSelectionUI() {
-  const selectedCount = selectedMoodAddTrackKeys.size;
+  const selectedCount = selectedTrackPickerKeys.size;
   const count = document.getElementById('mood-add-track-selection-count');
   const saveButton = document.querySelector('#mood-add-track-form button[type="submit"]');
+  const targetLabel = currentTrackPickerTarget?.type === 'playlist' ? 'playlist' : 'mood';
   if (count) count.textContent = `${selectedCount} bài đã chọn`;
   if (saveButton) {
-    saveButton.textContent = isAddingSelectedMoodTracks
+    saveButton.textContent = isSavingTrackPickerSelection
       ? 'Đang thêm…'
       : selectedCount
-        ? `Thêm vào mood (${selectedCount})`
-        : 'Thêm vào mood';
-    saveButton.disabled = isAddingSelectedMoodTracks || selectedCount === 0;
+        ? `Thêm vào ${targetLabel} (${selectedCount})`
+        : `Thêm vào ${targetLabel}`;
+    saveButton.disabled = isSavingTrackPickerSelection || selectedCount === 0;
   }
 }
 
@@ -1309,111 +1310,201 @@ function openAddTrackToMoodDialog(moodId) {
     return;
   }
 
-  currentMoodAddId = mood.id;
-  selectedMoodAddTrackKeys = new Set();
-  isAddingSelectedMoodTracks = false;
-  document.getElementById('mood-add-track-title').textContent = `Thêm bài hát vào mood ${mood.name}`;
+  openTrackSelectionDialog({ type: 'mood', id: mood.id, name: mood.name });
+}
+
+function openAddTracksToPlaylist(playlistId = activePlaylistId) {
+  const playlist = allPlaylists().find(item => item.id === playlistId);
+  if (!playlist) {
+    showAppToast('Không tìm thấy playlist cần cập nhật.');
+    return;
+  }
+  if (!playlist.custom || playlist.isFavorite || playlist.temporary) {
+    showAppToast('Chỉ có thể thêm bài hát vào playlist cá nhân.');
+    return;
+  }
+  openTrackSelectionDialog({ type: 'playlist', id: playlist.id, name: playlist.name });
+}
+
+function openTrackSelectionDialog(target) {
+  currentTrackPickerTarget = target;
+  selectedTrackPickerKeys = new Set();
+  isSavingTrackPickerSelection = false;
+  document.querySelector('#mood-add-track-dialog .eyebrow').textContent =
+    target.type === 'playlist' ? 'SPOTISIX · PLAYLIST' : 'SPOTISIX · MOOD';
+  document.getElementById('mood-add-track-title').textContent = target.type === 'playlist'
+    ? `Thêm bài hát vào ${target.name}`
+    : `Thêm bài hát vào mood ${target.name}`;
+  document.getElementById('mood-add-track-description').textContent = target.type === 'playlist'
+    ? 'Chọn một hoặc nhiều bài hát. Bài hát đã có trong playlist sẽ được đánh dấu và không thể thêm trùng.'
+    : 'Chọn một hoặc nhiều bài hát trên SpotiSix. Các mood hiện có của bài hát sẽ được giữ nguyên.';
+  document.getElementById('mood-add-track-label').textContent = target.type === 'playlist'
+    ? 'Bài hát trên SpotiSix'
+    : 'Bài hát trên SpotiSix chưa có trong mood';
   document.getElementById('mood-add-track-status').textContent = '';
   const options = document.getElementById('mood-add-track-options');
+  const search = document.getElementById('mood-add-track-search');
   options.replaceChildren();
+  search.value = '';
+  if (!search.dataset.handlerAdded) {
+    search.addEventListener('input', renderTrackPickerOptions);
+    search.dataset.handlerAdded = 'true';
+  }
   const dialog = document.getElementById('mood-add-track-dialog');
   if (!dialog.dataset.cancelHandlerAdded) {
     dialog.addEventListener('cancel', event => {
-      if (isAddingSelectedMoodTracks) {
+      if (isSavingTrackPickerSelection) {
         event.preventDefault();
         return;
       }
-      currentMoodAddId = null;
-      selectedMoodAddTrackKeys = new Set();
-      options.replaceChildren();
-      document.getElementById('mood-add-track-status').textContent = '';
-      updateMoodAddTrackSelectionUI();
+      resetTrackSelectionDialog();
     });
     dialog.dataset.cancelHandlerAdded = 'true';
   }
 
-  const normalizeMoodId = value => {
-    const id = String(value || '').trim().toLowerCase();
-    return id === 'bad' ? 'sad' : id;
-  };
-  const candidates = songs.filter(song => {
-    if (!getMoodTrackKey(song)) return false;
-    return !getTrackMoodIds(song).some(value => normalizeMoodId(value) === mood.id);
-  });
+  renderTrackPickerOptions();
+  updateMoodAddTrackSelectionUI();
+  dialog.showModal();
+  search.focus();
+}
 
-  if (!candidates.length) {
-    const emptyState = document.createElement('p');
-    emptyState.className = 'mood-add-track-empty';
-    emptyState.textContent = 'Không còn bài hát nào chưa có trong mood này.';
-    options.appendChild(emptyState);
-  } else {
-    candidates.forEach(song => {
-      const option = document.createElement('label');
-      option.className = 'mood-add-track-option';
+function getTrackPickerCandidates() {
+  const target = currentTrackPickerTarget;
+  if (!target) return [];
 
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.name = 'mood-add-track-song';
-      checkbox.value = getMoodTrackKey(song);
-      checkbox.addEventListener('change', () => {
-        if (checkbox.checked) selectedMoodAddTrackKeys.add(checkbox.value);
-        else selectedMoodAddTrackKeys.delete(checkbox.value);
-        updateMoodAddTrackSelectionUI();
-      });
-
-      const cover = document.createElement('img');
-      cover.alt = '';
-      cover.loading = 'lazy';
-      cover.src = song.img || 'album_lumina.jpg';
-      cover.addEventListener('error', () => {
-        if (cover.dataset.fallbackApplied) return;
-        cover.dataset.fallbackApplied = 'true';
-        cover.src = 'album_lumina.jpg';
-      });
-
-      const details = document.createElement('span');
-      details.className = 'mood-add-track-details';
-      const title = document.createElement('strong');
-      title.textContent = song.title || 'Bài hát không tên';
-      const artist = document.createElement('span');
-      artist.textContent = song.artist || 'Không rõ nghệ sĩ';
-      details.append(title, artist);
-      option.append(checkbox, cover, details);
-      options.appendChild(option);
-    });
+  if (target.type === 'mood') {
+    const normalizeMoodId = value => {
+      const id = String(value || '').trim().toLowerCase();
+      return id === 'bad' ? 'sad' : id;
+    };
+    return songs.map((song, index) => ({
+      key: getMoodTrackKey(song),
+      song,
+      index,
+      alreadyAdded: false,
+    })).filter(({ key, song }) => key &&
+      !getTrackMoodIds(song).some(value => normalizeMoodId(value) === target.id));
   }
 
-  updateMoodAddTrackSelectionUI();
-  document.getElementById('mood-add-track-dialog').showModal();
+  const playlist = allPlaylists().find(item => item.id === target.id);
+  if (!playlist) return [];
+  const existingTracks = new Set(playlist.tracks);
+  return songs.map((song, index) => ({
+    key: String(index),
+    song,
+    index,
+    alreadyAdded: existingTracks.has(index),
+  })).filter(({ song }) => Boolean(song));
+}
+
+function renderTrackPickerOptions() {
+  const options = document.getElementById('mood-add-track-options');
+  if (!options) return;
+  options.replaceChildren();
+  const query = document.getElementById('mood-add-track-search').value.trim().toLocaleLowerCase();
+  const candidates = getTrackPickerCandidates();
+  const filteredCandidates = candidates.filter(({ song }) =>
+    `${song.title || ''} ${song.artist || ''} ${song.album || ''}`.toLocaleLowerCase().includes(query));
+
+  if (!filteredCandidates.length) {
+    const emptyState = document.createElement('p');
+    emptyState.className = 'mood-add-track-empty';
+    emptyState.textContent = query
+      ? 'Không tìm thấy bài hát phù hợp.'
+      : currentTrackPickerTarget?.type === 'playlist'
+        ? 'Chưa có bài hát nào trong thư viện.'
+        : 'Không còn bài hát nào chưa có trong mood này.';
+    options.appendChild(emptyState);
+    return;
+  }
+
+  filteredCandidates.forEach(({ key, song, alreadyAdded }) => {
+    const option = document.createElement('label');
+    option.className = `mood-add-track-option${alreadyAdded ? ' is-existing' : ''}`;
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.name = 'mood-add-track-song';
+    checkbox.value = key;
+    checkbox.checked = selectedTrackPickerKeys.has(key);
+    checkbox.disabled = alreadyAdded || isSavingTrackPickerSelection;
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selectedTrackPickerKeys.add(checkbox.value);
+      else selectedTrackPickerKeys.delete(checkbox.value);
+      updateMoodAddTrackSelectionUI();
+    });
+
+    const cover = document.createElement('img');
+    cover.alt = '';
+    cover.loading = 'lazy';
+    cover.src = song.img || 'album_lumina.jpg';
+    cover.addEventListener('error', () => {
+      if (cover.dataset.fallbackApplied) return;
+      cover.dataset.fallbackApplied = 'true';
+      cover.src = 'album_lumina.jpg';
+    });
+
+    const details = document.createElement('span');
+    details.className = 'mood-add-track-details';
+    const title = document.createElement('strong');
+    title.textContent = song.title || 'Bài hát không tên';
+    const artist = document.createElement('span');
+    artist.textContent = song.artist || 'Không rõ nghệ sĩ';
+    details.append(title, artist);
+    if (alreadyAdded) {
+      const status = document.createElement('span');
+      status.className = 'playlist-track-status';
+      status.textContent = 'Đã có trong playlist';
+      details.appendChild(status);
+    }
+    option.append(checkbox, cover, details);
+    options.appendChild(option);
+  });
 }
 
 function closeAddTrackToMoodDialog() {
-  if (isAddingSelectedMoodTracks) return;
-  document.getElementById('mood-add-track-dialog').close();
-  currentMoodAddId = null;
-  selectedMoodAddTrackKeys = new Set();
+  if (isSavingTrackPickerSelection) return;
+  const dialog = document.getElementById('mood-add-track-dialog');
+  if (dialog.open) dialog.close();
+  resetTrackSelectionDialog();
+}
+
+function resetTrackSelectionDialog() {
+  currentTrackPickerTarget = null;
+  selectedTrackPickerKeys = new Set();
+  document.getElementById('mood-add-track-search').value = '';
   document.getElementById('mood-add-track-options').replaceChildren();
   document.getElementById('mood-add-track-status').textContent = '';
   updateMoodAddTrackSelectionUI();
 }
 
-async function addSelectedTrackToMood(event) {
+async function addSelectedTracksFromPicker(event) {
   event.preventDefault();
-  const mood = moodDefinitions.find(item => item.id === currentMoodAddId);
   const status = document.getElementById('mood-add-track-status');
-  const session = getMongoSession();
-  const selectedTrackKeys = [...selectedMoodAddTrackKeys];
+  const target = currentTrackPickerTarget;
+  const selectedKeys = [...selectedTrackPickerKeys];
 
-  if (!mood || !session?.access_token || !session.user?.id) {
-    status.textContent = 'Đăng nhập để thêm bài hát vào mood.';
+  if (!target) {
+    status.textContent = 'Không tìm thấy mục cần cập nhật. Hãy đóng rồi mở lại danh sách.';
     return;
   }
-  if (!selectedTrackKeys.length) {
+  if (!selectedKeys.length) {
     status.textContent = 'Chọn ít nhất một bài hát.';
     return;
   }
 
-  const selectedTracks = selectedTrackKeys.map(key => ({
+  if (target.type === 'playlist') {
+    addSelectedTracksToPlaylist(target, selectedKeys, status);
+    return;
+  }
+
+  const mood = moodDefinitions.find(item => item.id === target.id);
+  const session = getMongoSession();
+  if (!mood || !session?.access_token || !session.user?.id) {
+    status.textContent = 'Đăng nhập để thêm bài hát vào mood.';
+    return;
+  }
+  const selectedTracks = selectedKeys.map(key => ({
     key,
     song: songs.find(song => getMoodTrackKey(song) === key),
   })).filter(({ song }) => song);
@@ -1422,7 +1513,7 @@ async function addSelectedTrackToMood(event) {
     return;
   }
 
-  isAddingSelectedMoodTracks = true;
+  isSavingTrackPickerSelection = true;
   updateMoodAddTrackSelectionUI();
   document.querySelectorAll('#mood-add-track-options input').forEach(input => {
     input.disabled = true;
@@ -1454,16 +1545,11 @@ async function addSelectedTrackToMood(event) {
   }
 
   refreshMoodDisplays();
-  isAddingSelectedMoodTracks = false;
-  document.querySelectorAll('#mood-add-track-options input').forEach(input => {
-    input.disabled = false;
-  });
+  isSavingTrackPickerSelection = false;
 
   if (failedTracks.length) {
-    selectedMoodAddTrackKeys = new Set(failedTracks.map(({ key }) => key));
-    document.querySelectorAll('#mood-add-track-options input').forEach(input => {
-      input.checked = selectedMoodAddTrackKeys.has(input.value);
-    });
+    selectedTrackPickerKeys = new Set(failedTracks.map(({ key }) => key));
+    renderTrackPickerOptions();
     updateMoodAddTrackSelectionUI();
     const failedTitles = failedTracks.map(({ song }) => song.title).join(', ');
     const failureReason = failedTracks[0].error?.message || 'Lỗi kết nối máy chủ.';
@@ -1477,6 +1563,64 @@ async function addSelectedTrackToMood(event) {
   showAppToast(addedCount
     ? `Đã thêm ${addedCount} bài hát vào mood ${mood.name}.${skippedText}`
     : `Các bài đã chọn đã có trong mood ${mood.name}.`);
+}
+
+function addSelectedTracksToPlaylist(target, selectedKeys, status) {
+  const playlist = userPlaylists.find(item => item.id === target.id);
+  if (!playlist || !playlist.custom || playlist.isFavorite || playlist.temporary) {
+    status.textContent = 'Không thể cập nhật playlist này. Hãy chọn một playlist cá nhân.';
+    return;
+  }
+
+  const selectedIndexes = selectedKeys.map(Number);
+  const validIndexes = selectedIndexes.filter(index =>
+    Number.isInteger(index) && index >= 0 && index < songs.length && Boolean(songs[index]));
+  if (!validIndexes.length) {
+    status.textContent = 'Không tìm thấy các bài hát đã chọn. Hãy đóng rồi mở lại danh sách.';
+    return;
+  }
+
+  const previousTracks = [...playlist.tracks];
+  isSavingTrackPickerSelection = true;
+  updateMoodAddTrackSelectionUI();
+  renderTrackPickerOptions();
+
+  let result;
+  try {
+    result = window.addUniquePlaylistTrackIndexes(playlist.tracks, validIndexes, songs);
+    if (result.addedIndexes.length) persistUserPlaylists();
+  } catch (error) {
+    playlist.tracks = previousTracks;
+    isSavingTrackPickerSelection = false;
+    renderTrackPickerOptions();
+    updateMoodAddTrackSelectionUI();
+    status.textContent = `Không thể lưu playlist trên thiết bị này: ${error.message || 'Lỗi lưu trữ.'}`;
+    showAppToast('Không thể lưu thay đổi playlist. Hãy kiểm tra dung lượng lưu trữ của trình duyệt.');
+    return;
+  }
+
+  isSavingTrackPickerSelection = false;
+  if (!result.addedIndexes.length) {
+    renderTrackPickerOptions();
+    updateMoodAddTrackSelectionUI();
+    status.textContent = 'Các bài hát đã chọn đã có trong playlist.';
+    showAppToast('Các bài hát đã chọn đã có trong playlist.');
+    return;
+  }
+
+  if (activePlaylistId === playlist.id) {
+    activeTrackOrder = null;
+    state.playbackQueue = [...playlist.tracks];
+    state.queuePosition = Math.max(0, state.playbackQueue.indexOf(state.currentSong));
+    renderActivePlaylist();
+    buildQueuePanel();
+  }
+  renderPlaylistCollections();
+  closeAddTrackToMoodDialog();
+  const skippedText = result.skippedCount
+    ? ` ${result.skippedCount} bài đã có sẵn trong playlist.`
+    : '';
+  showAppToast(`Đã thêm ${result.addedIndexes.length} bài hát vào “${playlist.name}”.${skippedText}`);
 }
 
 
@@ -2893,6 +3037,10 @@ function renderActivePlaylist() {
   const tracks = activeTrackOrder || playlist.tracks;
   const heading = document.getElementById('playlist-heading');
   if (heading) heading.textContent = playlist.name;
+  const addTracksButton = document.getElementById('playlist-add-tracks');
+  if (addTracksButton) {
+    addTracksButton.hidden = !playlist.custom || playlist.isFavorite || playlist.temporary;
+  }
 
   const typeLabel = document.querySelector('.playlist-type');
   if (typeLabel) {
@@ -6129,6 +6277,10 @@ window.resetSmartPreferences = function resetSmartPreferences() {
 window.createPlaylist = createPlaylist;
 window.openPlaylistDialog = openPlaylistDialog;
 window.closePlaylistDialog = closePlaylistDialog;
+window.openAddTrackToMoodDialog = openAddTrackToMoodDialog;
+window.openAddTracksToPlaylist = openAddTracksToPlaylist;
+window.closeAddTrackToMoodDialog = closeAddTrackToMoodDialog;
+window.addSelectedTracksFromPicker = addSelectedTracksFromPicker;
 window.openPlaylist = openPlaylist;
 window.toggleLike = toggleLike;
 window.toggleLikeNPB = toggleLikeNPB;
