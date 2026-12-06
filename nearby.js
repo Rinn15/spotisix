@@ -11,12 +11,17 @@ let scanning = false;
 let starting = false;
 let peerListener = null;
 let pruneTimer = null;
+let heartbeatTimer = null;
+let onlinePollTimer = null;
 let cancelButtonTimer = null;
 let discoverySession = 0;
 let nearbyBluetooth = null;
 let pluginLoadPromise = null;
-let realtimeChannel = null;
+let discoverySessionKey = null;
+let eventCursor = '';
 let nativeDiscoveryActive = false;
+let stopPromise = null;
+let presenceWriteQueue = Promise.resolve();
 
 function isNativeApp() {
   return Boolean(window.Capacitor?.isNativePlatform?.() || window.Capacitor?.isNative);
@@ -40,16 +45,20 @@ async function loadNearbyBluetooth() {
 }
 
 window.openNearbyDialog = function openNearbyDialog() {
+  if (!scanning && !starting) {
+    peers.clear();
+    renderPeers();
+  }
   nearbyDialog.showModal();
   if (!isNativeApp()) {
     document.getElementById('nearby-title').textContent = 'Người dùng online';
-    setStatus('Tìm người dùng SpotiSix đang online ở mọi nơi.');
+    if (!scanning && !starting) setStatus('Bắt đầu tìm để xem những người đang online.');
     document.querySelector('.nearby-description').textContent = 'Kết nối với người đang mở SpotiSix và chủ động bật tìm kiếm.';
     document.querySelector('.nearby-privacy-note').textContent = 'Khi bật tìm kiếm, tên hiển thị của bạn sẽ được chia sẻ với người dùng SpotiSix khác đang tìm kiếm. Kết nối qua Internet, không giới hạn khoảng cách Bluetooth. Đóng cửa sổ hoặc nhấn “Hủy tìm kiếm” để ngừng chia sẻ.';
     nearbyList.setAttribute('aria-label', 'Người dùng SpotiSix đang tìm kiếm online');
   } else {
     document.getElementById('nearby-title').textContent = 'Người dùng online & ở gần';
-    setStatus('Tìm người dùng SpotiSix online; Bluetooth cũng tìm thiết bị ở gần.');
+    if (!scanning && !starting) setStatus('Bắt đầu tìm để xem người online và thiết bị ở gần.');
     document.querySelector('.nearby-description').textContent = 'Kết nối online với người đang tìm kiếm ở bất kỳ đâu; BLE bổ sung phát hiện thiết bị ở gần.';
     document.querySelector('.nearby-privacy-note').textContent = 'Khi bật tìm kiếm, tên hiển thị của bạn được chia sẻ với người dùng SpotiSix khác đang tìm kiếm. Ứng dụng native cũng phát tên qua Bluetooth để tìm thiết bị ở gần. Đóng cửa sổ hoặc nhấn “Hủy tìm kiếm” để ngừng chia sẻ và quét.';
     nearbyList.setAttribute('aria-label', 'Người dùng SpotiSix đang tìm kiếm');
@@ -72,20 +81,28 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && (scanning || starting)) void stopNearbyDiscovery();
 });
 
+window.addEventListener('pagehide', () => {
+  if (scanning || starting) void stopNearbyDiscovery({ keepalive: true, silent: true });
+});
+
 window.setNearbyIdentity = function setNearbyIdentity(name) {
   displayName = typeof name === 'string' ? name.trim().slice(0, 40) : '';
   if (!displayName && (scanning || starting)) void stopNearbyDiscovery();
 };
 
 window.startNearbyDiscovery = async function startNearbyDiscovery() {
+  if (stopPromise) await stopPromise;
   if (starting || scanning) return;
   if (!displayName) {
-    setStatus('Đăng nhập để dùng tên hiển thị khi tìm người ở gần.');
+    setStatus('Đăng nhập để tìm và kết nối với người dùng SpotiSiX.');
     return;
   }
-  const supabase = window.getNearbySupabaseClient?.();
-  if (!supabase) {
-    setStatus('Tính năng người dùng online đang được chuyển sang MongoDB.');
+  if (!window.getSpotiSixUserKey?.()) {
+    setStatus('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại rồi thử tìm người dùng.');
+    return;
+  }
+  if (typeof window.spotiSixApiRequest !== 'function') {
+    setStatus('Dịch vụ tìm kiếm online chưa sẵn sàng. Hãy tải lại trang rồi thử lại.');
     return;
   }
 
@@ -101,12 +118,12 @@ window.startNearbyDiscovery = async function startNearbyDiscovery() {
     if (peers.size === 0) {
       cancelButton.classList.remove('hidden');
       setStatus(isNativeApp()
-        ? 'Chưa thấy ai, tiếp tục tìm online và quét Bluetooth ở gần…'
-        : 'Chưa thấy người online, vẫn tiếp tục tìm kiếm…');
+        ? 'Chưa thấy ai; vẫn đang tìm người online và quét Bluetooth ở gần…'
+        : 'Chưa thấy người online; vẫn đang tiếp tục tìm kiếm…');
     }
   }, 3000);
   try {
-    await startOnlineDiscovery(supabase, session);
+    await startOnlineDiscovery(session);
     if (session !== discoverySession) return;
     if (document.hidden) {
       await stopNearbyDiscovery();
@@ -133,22 +150,14 @@ window.startNearbyDiscovery = async function startNearbyDiscovery() {
   } catch (error) {
     if (session === discoverySession) {
       scanning = false;
-      if (realtimeChannel) {
-        const channel = realtimeChannel;
-        realtimeChannel = null;
-        window.setSharedListeningDiscoveryChannel?.(null, null);
-        try {
-          const result = await supabase?.removeChannel(channel);
-          if (result !== 'ok') throw new Error(`Realtime trả về trạng thái ${result || 'không xác định'}.`);
-        } catch (cleanupError) {
-          console.error('Không thể dọn kênh tìm kiếm online sau lỗi.', cleanupError);
-        }
-      }
+      await cleanupOnlineDiscovery({ keepalive: false, silent: true });
       window.clearTimeout(cancelButtonTimer);
       cancelButtonTimer = null;
       cancelButton.classList.add('hidden');
+      peers.clear();
+      renderPeers();
       setScannerVisibility(false);
-      setStatus(error instanceof Error ? error.message : 'Không thể bắt đầu tìm người ở gần.');
+      setStatus(error instanceof Error ? error.message : 'Không thể bắt đầu tìm người dùng SpotiSiX.');
     }
   } finally {
     if (session === discoverySession) {
@@ -158,8 +167,9 @@ window.startNearbyDiscovery = async function startNearbyDiscovery() {
   }
 };
 
-window.stopNearbyDiscovery = async function stopNearbyDiscovery() {
-  if (!scanning && !starting) return;
+window.stopNearbyDiscovery = function stopNearbyDiscovery(options = {}) {
+  if (stopPromise) return stopPromise;
+  if (!scanning && !starting && !discoverySessionKey) return Promise.resolve();
   const wasScanning = scanning;
   const wasStarting = starting;
   discoverySession++;
@@ -172,27 +182,27 @@ window.stopNearbyDiscovery = async function stopNearbyDiscovery() {
   setScannerVisibility(false);
   scanButton.disabled = false;
   cancelButton.classList.add('hidden');
-  if (!wasScanning && !wasStarting) return;
-  const stopErrors = [];
-  if (realtimeChannel) {
-    const channel = realtimeChannel;
-    realtimeChannel = null;
+  stopPromise = (async () => {
+    const stopErrors = [];
     try {
-      const result = await window.getNearbySupabaseClient?.()?.removeChannel(channel);
-      if (result !== 'ok') throw new Error(`Realtime trả về trạng thái ${result || 'không xác định'}.`);
+      await cleanupOnlineDiscovery(options);
     } catch (error) {
-      stopErrors.push(error instanceof Error ? `Realtime: ${error.message}` : 'Không thể ngắt kết nối realtime.');
+      stopErrors.push(error instanceof Error ? error.message : 'Không thể ngừng chia sẻ trạng thái online.');
     }
-  }
-  const bluetoothError = await stopNativeDiscovery();
-  if (bluetoothError) stopErrors.push(`Bluetooth: ${bluetoothError}`);
-  peers.clear();
-  renderPeers();
-  if (stopErrors.length) {
-    setStatus(`Đã dừng giao diện tìm kiếm nhưng có lỗi khi ngắt dịch vụ: ${stopErrors.join(' ')}`);
-  } else {
-    setStatus('Đã dừng tìm kiếm. Tên của bạn không còn được chia sẻ.');
-  }
+    const bluetoothError = await stopNativeDiscovery();
+    if (bluetoothError) stopErrors.push(`Bluetooth: ${bluetoothError}`);
+    peers.clear();
+    renderPeers();
+    if (options.silent) return;
+    if (stopErrors.length) {
+      setStatus(`Đã dừng tìm kiếm, nhưng chưa thể xác nhận ngừng chia sẻ: ${stopErrors.join(' ')}`);
+    } else if (wasScanning || wasStarting) {
+      setStatus('Đã hủy tìm kiếm. Tên của bạn không còn được chia sẻ.');
+    }
+  })().finally(() => {
+    stopPromise = null;
+  });
+  return stopPromise;
 };
 
 async function stopNativeDiscovery() {
@@ -206,70 +216,147 @@ async function stopNativeDiscovery() {
   }
 }
 
-async function startOnlineDiscovery(supabase, session) {
+async function startOnlineDiscovery(session) {
   const sessionKey = globalThis.crypto?.randomUUID?.() || `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const channel = supabase.channel('spotisix:online-discovery', {
-    config: { presence: { key: sessionKey } },
-  });
-  realtimeChannel = channel;
-  channel.on('presence', { event: 'sync' }, () => {
-    if (session === discoverySession) syncOnlinePeers(channel, sessionKey);
-  });
-  window.setSharedListeningDiscoveryChannel?.(channel, sessionKey);
-  channel.on('broadcast', { event: 'listen-invite' }, ({ payload }) => {
-    if (session === discoverySession && payload?.targetSessionKey === sessionKey) {
-      window.receiveSharedListeningInvite?.(payload);
-    }
-  });
-  channel.on('broadcast', { event: 'listen-invite-response' }, ({ payload }) => {
-    if (session === discoverySession && payload?.targetSessionKey === sessionKey) {
-      window.receiveSharedListeningInviteResponse?.(payload);
-    }
-  });
-  const subscription = new Promise((resolve, reject) => {
-    channel.subscribe(status => {
-      if (status === 'SUBSCRIBED') resolve();
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-        reject(new Error(`Không thể kết nối tìm kiếm online (${status}).`));
-      }
-    });
-  });
-  await subscription;
-  if (session !== discoverySession) return;
-  const trackStatus = await channel.track({ displayName });
-  if (trackStatus !== 'ok') {
-    throw new Error(`Không thể hiển thị bạn trong danh sách online (${trackStatus || 'lỗi realtime'}).`);
+  discoverySessionKey = sessionKey;
+  eventCursor = '';
+  await writeNearbyPresence(sessionKey);
+  if (session !== discoverySession) {
+    await cleanupOnlineDiscovery({ silent: true });
+    return;
   }
+
+  const channel = {
+    send: async message => {
+      try {
+        await sendNearbyEvent(sessionKey, message.event, message.payload);
+        return 'ok';
+      } catch (error) {
+        return error instanceof Error ? error.message : 'Không thể gửi lời mời nghe chung.';
+      }
+    },
+  };
+  window.setSharedListeningDiscoveryChannel?.(channel, sessionKey);
+
+  await pollOnlineUsers(session, sessionKey);
   if (session !== discoverySession) return;
   scanning = true;
   cancelButton.classList.remove('hidden');
-  syncOnlinePeers(channel, sessionKey);
-  setStatus(peers.size
-    ? `Đang kết nối với ${peers.size} người dùng SpotiSix.`
-    : 'Đang chờ người dùng SpotiSix khác bật tìm kiếm…');
+  onlinePollTimer = window.setInterval(() => {
+    void pollOnlineUsers(session, sessionKey).catch(reportOnlineDiscoveryError);
+  }, 1500);
+  heartbeatTimer = window.setInterval(() => {
+    void writeNearbyPresence(sessionKey).catch(reportOnlineDiscoveryError);
+  }, 8000);
+  setOnlineStatus();
 }
 
-function syncOnlinePeers(channel, ownSessionKey) {
+async function pollOnlineUsers(session, sessionKey) {
+  const query = new URLSearchParams({ session_id: sessionKey });
+  if (eventCursor) query.set('after', eventCursor);
+  const result = await window.spotiSixApiRequest(`/nearby/presence?${query.toString()}`);
+  if (session !== discoverySession || sessionKey !== discoverySessionKey) return;
+  syncOnlinePeers(result.users || []);
+  for (const item of result.events || []) {
+    if (item.event === 'listen-invite') window.receiveSharedListeningInvite?.(item.payload);
+    if (item.event === 'listen-invite-response') window.receiveSharedListeningInviteResponse?.(item.payload);
+  }
+  if (typeof result.cursor === 'string') eventCursor = result.cursor;
+  setOnlineStatus();
+}
+
+async function sendNearbyEvent(sessionKey, event, payload) {
+  const targetSessionId = payload?.targetSessionKey;
+  if (typeof targetSessionId !== 'string') {
+    throw new Error('Không xác định được người nhận lời mời.');
+  }
+  await window.spotiSixApiRequest('/nearby/events', {
+    method: 'POST',
+    body: JSON.stringify({
+      sender_session_id: sessionKey,
+      target_session_id: targetSessionId,
+      event,
+      payload,
+    }),
+  });
+}
+
+function syncOnlinePeers(users) {
   for (const [peerId, peer] of peers) {
     if (peer.source !== 'ble') peers.delete(peerId);
   }
-  const presence = channel.presenceState();
-  for (const [sessionKey, entries] of Object.entries(presence)) {
-    if (sessionKey === ownSessionKey) continue;
-    const entry = entries.find(item => typeof item.displayName === 'string' && item.displayName.trim());
-    if (!entry) continue;
-    peers.set(`online:${sessionKey}`, {
-      displayName: entry.displayName.trim(),
-      sessionKey,
+  for (const user of users) {
+    if (typeof user.session_id !== 'string' || typeof user.display_name !== 'string' || !user.display_name.trim()) continue;
+    peers.set(`online:${user.session_id}`, {
+      displayName: user.display_name.trim(),
+      sessionKey: user.session_id,
       lastSeen: Date.now(),
       source: 'online',
     });
   }
   if (peers.size > 0) cancelButton.classList.remove('hidden');
-  setStatus(peers.size
-    ? `Đang kết nối với ${peers.size} người dùng SpotiSix.`
-    : 'Đang chờ người dùng SpotiSix khác bật tìm kiếm…');
   renderPeers();
+}
+
+function setOnlineStatus() {
+  const onlineCount = [...peers.values()].filter(peer => peer.source === 'online').length;
+  const bluetoothCount = [...peers.values()].filter(peer => peer.source === 'ble').length;
+  if (onlineCount && bluetoothCount) {
+    setStatus(`Đang tìm kiếm · ${onlineCount} người online, ${bluetoothCount} thiết bị ở gần.`);
+  } else if (onlineCount) {
+    setStatus(`Đang tìm kiếm · Đã thấy ${onlineCount} người dùng SpotiSiX.`);
+  } else if (bluetoothCount) {
+    setStatus(`Đang tìm kiếm · Đã thấy ${bluetoothCount} thiết bị ở gần.`);
+  } else {
+    setStatus('Đang chờ người dùng SpotiSiX khác bật tìm kiếm…');
+  }
+}
+
+function reportOnlineDiscoveryError(error) {
+  const message = error instanceof Error ? error.message : 'Mất kết nối với dịch vụ tìm kiếm online.';
+  if (error?.status === 401 || error?.status === 404) {
+    void window.stopNearbyDiscovery({ silent: true }).finally(() => {
+      setStatus(error.status === 401
+        ? 'Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục tìm người dùng.'
+        : 'Phiên tìm kiếm đã hết hạn. Hãy bắt đầu tìm lại.');
+    });
+    return;
+  }
+  setStatus(`Mất kết nối: ${message} Đang thử kết nối lại…`);
+}
+
+function writeNearbyPresence(sessionKey) {
+  const request = presenceWriteQueue.catch(() => {}).then(() => (
+    window.spotiSixApiRequest('/nearby/presence/start', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionKey, display_name: displayName }),
+    })
+  ));
+  presenceWriteQueue = request;
+  return request;
+}
+
+async function cleanupOnlineDiscovery({ keepalive = false, silent = false } = {}) {
+  window.clearInterval(onlinePollTimer);
+  onlinePollTimer = null;
+  window.clearInterval(heartbeatTimer);
+  heartbeatTimer = null;
+  const sessionKey = discoverySessionKey;
+  discoverySessionKey = null;
+  eventCursor = '';
+  window.setSharedListeningDiscoveryChannel?.(null, null);
+  if (!sessionKey || typeof window.spotiSixApiRequest !== 'function') return;
+  try {
+    await presenceWriteQueue.catch(() => {});
+    await window.spotiSixApiRequest('/nearby/presence/stop', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionKey }),
+      keepalive,
+    });
+  } catch (error) {
+    if (!silent) throw error;
+    console.warn('Không thể xác nhận dừng tìm kiếm online; phiên sẽ tự hết hạn.', error);
+  }
 }
 
 function updateNearbyPeer(peer) {
@@ -288,7 +375,7 @@ function removeExpiredPeers() {
   for (const [peerId, peer] of peers) {
     if (peer.source === 'ble' && peer.lastSeen < expiresBefore) peers.delete(peerId);
   }
-  if (scanning && peers.size === 0) setStatus('Chưa thấy người dùng, vẫn tiếp tục tìm kiếm…');
+  if (scanning && peers.size === 0) setOnlineStatus();
   renderPeers();
 }
 
