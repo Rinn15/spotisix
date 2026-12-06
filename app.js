@@ -192,6 +192,7 @@ let sharedDirectAudio = false;
 let sharedAudioNeedsGesture = false;
 let sharedPlaybackDesired = false;
 let sharedAudioWatchdog = null;
+let sharedAudioStallTimer = null;
 let sharedTrackMetadata = null;
 let previousSharedTrackId = null;
 let sharedFallbackStream = null;
@@ -540,6 +541,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       sharedAudioNeedsGesture = false;
       window.clearTimeout(sharedAudioWatchdog);
       sharedAudioWatchdog = null;
+      window.clearTimeout(sharedAudioStallTimer);
+      sharedAudioStallTimer = null;
     }
     const directSource = sharedTrackMetadata.audioSrc;
     const canPlayDirectly = directSource && !/^(blob:|data:)/i.test(directSource);
@@ -606,6 +609,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!snapshot.isPlaying) {
       window.clearTimeout(sharedAudioWatchdog);
       sharedAudioWatchdog = null;
+      window.clearTimeout(sharedAudioStallTimer);
+      sharedAudioStallTimer = null;
       sharedAudioNeedsGesture = false;
       window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
     }
@@ -639,6 +644,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     sharedAudioNeedsGesture = false;
     window.clearTimeout(sharedAudioWatchdog);
     sharedAudioWatchdog = null;
+    window.clearTimeout(sharedAudioStallTimer);
+    sharedAudioStallTimer = null;
     sharedPlayRequestId += 1;
     sharedPlayPromise = null;
     audioPlayer.pause();
@@ -708,6 +715,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     sharedPlaybackDesired = false;
     window.clearTimeout(sharedAudioWatchdog);
     sharedAudioWatchdog = null;
+    window.clearTimeout(sharedAudioStallTimer);
+    sharedAudioStallTimer = null;
     sharedTrackMetadata = null;
     previousSharedTrackId = null;
     latestSharedPlaybackSnapshot = null;
@@ -749,8 +758,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!sharedRemoteAudio) return;
     window.clearTimeout(sharedAudioWatchdog);
     sharedAudioWatchdog = null;
+    window.clearTimeout(sharedAudioStallTimer);
+    sharedAudioStallTimer = null;
     sharedAudioNeedsGesture = false;
     window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
+  });
+  ['waiting', 'stalled'].forEach(eventName => {
+    audioPlayer.addEventListener(eventName, () => {
+      if (!sharedDirectAudio || !sharedPlaybackDesired || sharedAudioStallTimer !== null) return;
+      const startingTime = audioPlayer.currentTime;
+      const trackId = sharedTrackMetadata?.trackId;
+      sharedAudioStallTimer = window.setTimeout(() => {
+        sharedAudioStallTimer = null;
+        if (!sharedDirectAudio || !sharedPlaybackDesired ||
+            sharedTrackMetadata?.trackId !== trackId ||
+            (audioPlayer.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA &&
+              audioPlayer.currentTime > startingTime + 0.25)) return;
+        const fallbackIsLive = sharedFallbackStream?.getAudioTracks()
+          .some(track => track.readyState === 'live');
+        if (fallbackIsLive) {
+          sharedDirectAudio = false;
+          void window.attachSharedAudioStream(sharedFallbackStream);
+          return;
+        }
+        sharedAudioNeedsGesture = true;
+        window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', {
+          detail: { message: 'Nguồn âm thanh đang bị gián đoạn. Hãy bấm để đồng bộ lại.' },
+        }));
+      }, 4000);
+    });
   });
   updatePlayerUI();
   window.dispatchEvent(new CustomEvent('spotisix:track-change', {
