@@ -847,11 +847,36 @@ img { display: block; max-width: 100%; }
 .community-upload-button:disabled { cursor: wait; opacity: .65; }
 .community-upload-status { margin-top: 10px; color: var(--sp-green) !important; }
 .community-upload-status.is-error, .spotify-empty-state.is-error { color: #ff777d !important; }
+.community-account-tracks { margin-top: 0; }
+.uploaded-track-list { display: flex; flex-direction: column; gap: 8px; }
+.uploaded-track-state { padding: 12px 0; color: var(--text-secondary); font-size: 13px; }
+.uploaded-track-state.is-error { color: #ff777d; }
+.uploaded-track-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.045);
+}
+.uploaded-track-cover { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; }
+.uploaded-track-details { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.uploaded-track-title, .uploaded-track-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uploaded-track-title { font-size: 13px; }
+.uploaded-track-artist, .uploaded-track-duration { color: var(--text-secondary); font-size: 12px; }
+.uploaded-track-moods, .uploaded-track-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.uploaded-track-mood { padding: 3px 7px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--text-secondary); font-size: 10px; }
+.uploaded-track-action { padding: 6px 9px; border: 1px solid rgba(255,255,255,.14); border-radius: 16px; color: var(--text-primary); font-size: 11px; white-space: nowrap; }
+.uploaded-track-action:hover { border-color: var(--sp-green); color: var(--sp-green-light); }
 .spotify-track-item { color: inherit; text-decoration: none; }
 .spotify-empty-state { padding: 20px 10px; color: var(--text-secondary); font-size: 13px; }
 
 @media (max-width: 640px) {
   .community-music-panel { margin: 0 14px 20px; padding: 16px; }
+  .uploaded-track-row { grid-template-columns: 44px minmax(0, 1fr); gap: 9px; }
+  .uploaded-track-cover { width: 44px; height: 44px; }
+  .uploaded-track-duration, .uploaded-track-actions { grid-column: 2; }
 }
 
 /* Spotify-inspired player and detail screen */

@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { readFile } from 'node:fs/promises';
 import { MongoClient } from 'mongodb';
 import { hashPassword, verifyPassword } from './passwords.mjs';
+import { buildPublishedTrackFilter } from './music-tracks.mjs';
 import { applyMoodOverride, resolveMoodTrackReference, updateTrackMoodOverride } from './music-moods.mjs';
 import {
   MAX_GLOBAL_MUSIC_BYTES,
@@ -158,6 +159,30 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    const profilePath = pathname.match(/^\/users\/([^/]+)\/profile$/i);
+    if (profilePath && request.method === 'GET') {
+      const userId = profilePath[1];
+      if (userId.length > 128 || /[/\\\s]/.test(userId)) {
+        sendJson(response, 400, { error: 'Tài khoản không hợp lệ.' });
+        return;
+      }
+      const user = await users.findOne(
+        { _id: userId },
+        { projection: { displayName: 1 } },
+      );
+      if (!user) {
+        sendJson(response, 404, { error: 'Không tìm thấy tài khoản SpotiSix.' });
+        return;
+      }
+      sendJson(response, 200, {
+        user: {
+          id: String(user._id),
+          displayName: user.displayName || 'Người dùng SpotiSix',
+        },
+      });
+      return;
+    }
+
     if (pathname === '/music/track-moods' && request.method === 'GET') {
       const overrides = await trackMoodOverrides.find({}, {
         projection: { moods: 1, duration_seconds: 1 },
@@ -174,14 +199,15 @@ const server = createServer(async (request, response) => {
 
     if (pathname === '/music/tracks' && request.method === 'GET') {
       const url = new URL(request.url || '/', 'http://localhost');
-      const query = url.searchParams.get('q')?.trim() || '';
-      const filter = { status: 'published' };
-      if (query) {
-        const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 100);
-        filter.$or = [
-          { title: { $regex: escapedQuery, $options: 'i' } },
-          { artist: { $regex: escapedQuery, $options: 'i' } },
-        ];
+      let filter;
+      try {
+        filter = buildPublishedTrackFilter({
+          query: url.searchParams.get('q'),
+          uploaderId: url.searchParams.get('uploaderId'),
+        });
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return;
       }
       const tracks = await publishedTracks
         .find(filter, {

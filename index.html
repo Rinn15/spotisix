@@ -411,7 +411,7 @@
       <div><strong class="user-name">Nguyễn Mạnh Đạt</strong><small>Premium</small></div>
     </div>
     <button role="menuitem" onclick="openAccountView()">Tài khoản <span>›</span></button>
-    <button role="menuitem" onclick="showView('profile')">Hồ sơ <span>›</span></button>
+    <button role="menuitem" onclick="openOwnProfile()">Hồ sơ <span>›</span></button>
     <button role="menuitem" onclick="showView('recent')">Gần đây <span>›</span></button>
     <button role="menuitem" onclick="showView('privacy')">Chế độ riêng tư <span>›</span></button>
     <button role="menuitem" onclick="showView('settings')">Cài đặt <span>›</span></button>
@@ -691,6 +691,11 @@
           </div>
           <p id="community-upload-status" class="community-upload-status" role="status" aria-live="polite" hidden></p>
         </section>
+        <section id="community-account-tracks" class="community-music-panel community-account-tracks"
+          aria-labelledby="community-account-tracks-title" hidden>
+          <h2 id="community-account-tracks-title">Nhạc bạn đã đăng</h2>
+          <div id="community-uploaded-tracks" class="uploaded-track-list" role="list" aria-live="polite"></div>
+        </section>
         <div id="search-results-container" class="search-results-container hidden">
           <h2>Kết quả tìm kiếm</h2>
           <div id="search-results" class="track-list"></div>
@@ -826,17 +831,17 @@
       <div class="content-scroll account-content">
         <section class="profile-hero glass-panel">
           <div class="profile-large-avatar topbar-avatar">N</div>
-          <div><span class="eyebrow">HỒ SƠ CỦA BẠN</span>
+          <div><span class="eyebrow" id="profile-eyebrow">HỒ SƠ CỦA BẠN</span>
             <h2 class="user-name">Nguyễn Mạnh Đạt</h2>
-            <p>Người yêu âm nhạc · Thành viên SpotiSix</p>
+            <p id="profile-subtitle">Người yêu âm nhạc · Thành viên SpotiSix</p>
           </div>
         </section>
-        <section class="profile-stats">
+        <section class="profile-stats" data-profile-owner-only>
           <div class="glass-panel"><strong>5</strong><span>Playlist</span></div>
           <div class="glass-panel"><strong>2</strong><span>Nghệ sĩ đang theo dõi</span></div>
           <div class="glass-panel"><strong>128</strong><span>Người theo dõi bạn</span></div>
         </section>
-        <section class="account-card glass-panel">
+        <section class="account-card glass-panel" data-profile-owner-only>
           <div class="profile-section-heading">
             <h2>Nghệ sĩ bạn đang theo dõi</h2><button onclick="showView('library')">Xem thư viện</button>
           </div>
@@ -846,7 +851,7 @@
                 sĩ</small></article>
           </div>
         </section>
-        <section class="account-card glass-panel">
+        <section class="account-card glass-panel" data-profile-owner-only>
           <div class="profile-section-heading">
             <h2>Playlist của bạn</h2><button onclick="showView('library')">Xem tất cả</button>
           </div>
@@ -855,6 +860,13 @@
               onclick="playPlaylist(2)">Night Grooves <span>8 bài</span></button><button
               onclick="playPlaylist(3)">Synthwave Drive <span>20 bài</span></button><button
               onclick="playPlaylist(4)">Jazz Sessions <span>15 bài</span></button></div>
+        </section>
+        <section id="profile-published-section" class="account-card glass-panel"
+          aria-labelledby="profile-published-title">
+          <div class="profile-section-heading">
+            <h2 id="profile-published-title">Bài hát đã đăng</h2>
+          </div>
+          <div id="profile-uploaded-tracks" class="uploaded-track-list" role="list" aria-live="polite"></div>
         </section>
       </div>
     </div>
