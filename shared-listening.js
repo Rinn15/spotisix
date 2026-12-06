@@ -1,3 +1,5 @@
+import { MongoListeningRoomChannel } from './js/listening-room-channel.mjs';
+
 const banner = document.getElementById('shared-listening-banner');
 const bannerLabel = document.getElementById('shared-listening-label');
 const inviteDialog = document.createElement('dialog');
@@ -44,6 +46,14 @@ let distanceLimitTriggered = false;
 const pendingClockPings = new Map();
 const clockSync = { offsetMs: 0, rttMs: null, samples: 0 };
 let roomRestorePromise = null;
+
+window.addEventListener('spotisix:room-transport-error', event => {
+  showAppToast(event.detail?.message || 'Mất kết nối với phòng nghe chung.');
+  if (event.detail?.status === 401) {
+    void window.leaveSharedListening?.();
+    window.openSpotiSixSignIn?.();
+  }
+});
 
 function readSavedRoomSession() {
   try {
@@ -230,7 +240,8 @@ window.leaveSharedListening = async function leaveSharedListening() {
     if (leavingRoomCode) {
         try {
             await callRoomAPI("leave_room", {
-                p_room_code: leavingRoomCode
+                p_room_code: leavingRoomCode,
+                p_client_id: clientId,
             });
         } catch (error) {
             console.error(
@@ -258,7 +269,7 @@ window.leaveSharedListening = async function leaveSharedListening() {
   if (roomChannel) {
     const channel = roomChannel;
     roomChannel = null;
-    await window.getNearbySupabaseClient?.()?.removeChannel(channel);
+    await channel.unsubscribe();
   }
   roomId = null;
   pendingRoomId = null;
@@ -379,18 +390,32 @@ async function respondToInvite(invite, accepted) {
 
 async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
   if (roomChannel) await window.leaveSharedListening();
-  const client = window.getNearbySupabaseClient?.();
-  if (!client) throw new Error('Tính năng nghe chung đang chờ dịch vụ MongoDB.');
+  if (!window.getSpotiSixUserKey?.()) {
+    const error = new Error('Bạn cần đăng nhập tài khoản SpotiSiX.');
+    error.status = 401;
+    throw error;
+  }
+  const apiRequest = window.spotiSixApiRequest;
+  if (typeof apiRequest !== 'function') {
+    throw new Error('Dịch vụ phòng nghe chung chưa sẵn sàng. Hãy tải lại trang rồi thử lại.');
+  }
   if (role === 'host') hostAudioStream = getHostAudioStream();
   if (role === 'host' && !hostAudioStream) throw new Error('Không có luồng âm thanh để chia sẻ.');
 
+  await callRoomAPI('join_room', {
+    p_room_code: requestedRoomId,
+    p_client_id: clientId,
+    p_role: role,
+  });
   roomId = requestedRoomId;
   if (role === 'host') pendingRoomId = null;
   roomRole = role;
   roomHostId = hostId || null;
   roomHostName = hostName;
-  const channel = client.channel(`spotisix:listen:${requestedRoomId}`, {
-    config: { presence: { key: clientId } },
+  const channel = new MongoListeningRoomChannel({
+    roomCode: requestedRoomId,
+    clientId,
+    request: apiRequest,
   });
   roomChannel = channel;
   channel.on('presence', { event: 'sync' }, updateRoomBanner);
@@ -496,14 +521,18 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
       });
     });
     // Chỉ xin vị trí khi người dùng thực sự tham gia phòng nghe chung.
-    // Tọa độ được gửi trong Presence của phòng, không ghi vào bảng database.
+    // Tọa độ chỉ tồn tại tạm thời trong trạng thái Realtime, không ghi vào MongoDB.
     roomLocation = await getCurrentRoomLocation();
     const trackStatus = await channel.track({
       displayName: getLocalDisplayName(),
       role,
       location: roomLocation,
     });
-    if (trackStatus !== 'ok') throw new Error(`Không thể kết nối phòng nghe chung (${trackStatus || 'Realtime'}).`);
+    if (trackStatus !== 'ok') {
+      const error = new Error(`Không thể kết nối phòng nghe chung (${trackStatus || 'Realtime'}).`);
+      error.status = channel.lastStatus;
+      throw error;
+    }
     saveRoomSession(role === 'host' ? getSharedAudioTrackSnapshot() : null);
     if (role === 'guest') {
       window.setSharedListeningRole?.('guest');
@@ -547,7 +576,11 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     banner.classList.add('hidden');
     window.setSharedListeningRole?.(null);
     try {
-      await client.removeChannel(channel);
+      await channel.unsubscribe();
+      await callRoomAPI('leave_room', {
+        p_room_code: requestedRoomId,
+        p_client_id: clientId,
+      });
     } catch (cleanupError) {
       console.error('Could not clean up a failed shared listening room.', cleanupError);
     }
@@ -799,26 +832,24 @@ function updateRoomBanner() {
 
 
 async function callRoomAPI(functionName, params = {}) {
-    const client = window.getNearbySupabaseClient?.();
-
-    if (!client) {
-        throw new Error("Bạn cần đăng nhập tài khoản SpotiSix.");
+    const request = window.spotiSixApiRequest;
+    if (!window.getSpotiSixUserKey?.()) {
+      const error = new Error('Bạn cần đăng nhập tài khoản SpotiSiX.');
+      error.status = 401;
+      throw error;
+    }
+    if (typeof request !== 'function') {
+      throw new Error('Dịch vụ phòng nghe chung chưa sẵn sàng. Hãy tải lại trang rồi thử lại.');
+    }
+    const supportedActions = new Set(['create_room', 'join_room', 'leave_room', 'get_room_state']);
+    if (!supportedActions.has(functionName)) {
+      throw new Error('Thao tác phòng nghe chung không hợp lệ.');
     }
 
-    const { data, error } = await client.rpc(
-        functionName,
-        params
-    );
-
-    if (error) {
-        throw new Error(error.message);
-    }
-
-    if (data?.success === false) {
-        throw new Error(data.message || "Thao tác thất bại.");
-    }
-
-    return data;
+    return request(`/listen-rooms/rpc/${functionName}`, {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
 }
 
 
@@ -828,13 +859,19 @@ window.createSharedListeningRoom = async function () {
         throw new Error("Bạn đang ở trong một phòng khác.");
     }
 
-   
+    if (!window.getSpotiSixUserKey?.()) {
+        const error = new Error("Bạn cần đăng nhập tài khoản SpotiSiX.");
+        error.status = 401;
+        throw error;
+    }
     if (!getHostAudioStream()) {
         throw new Error("Hãy phát nhạc trước khi tạo phòng.");
     }
 
     
-    const result = await callRoomAPI("create_room");
+    const result = await callRoomAPI("create_room", {
+        p_client_id: clientId,
+    });
 
     const roomCode = result.room_code;
 
@@ -858,7 +895,8 @@ window.createSharedListeningRoom = async function () {
       
         try {
             await callRoomAPI("leave_room", {
-                p_room_code: roomCode
+                p_room_code: roomCode,
+                p_client_id: clientId,
             });
         } catch (cleanupError) {
             console.error("Lỗi dọn phòng:", cleanupError);
@@ -887,11 +925,6 @@ async function (roomCode) {
         );
     }
 
-  
-    await callRoomAPI("join_room", {
-        p_room_code: code
-    });
-
     try {
 
        
@@ -909,7 +942,8 @@ async function (roomCode) {
       
         try {
             await callRoomAPI("leave_room", {
-                p_room_code: code
+                p_room_code: code,
+                p_client_id: clientId,
             });
         } catch (cleanupError) {
             console.error("Lỗi dọn thành viên:", cleanupError);

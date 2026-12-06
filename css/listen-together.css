@@ -156,6 +156,9 @@
   color: #ff8585;
   background: rgba(227, 75, 82, 0.12);
 }
+#room-dialog-login-button {
+  margin: -4px 0 16px;
+}
 
 /* Create Card */
 .room-dialog-card.create-card {

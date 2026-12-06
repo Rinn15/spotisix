@@ -23,17 +23,17 @@ Các thành phần đã tìm thấy trên nhánh `main`:
 
 - `index.html`: đã có `#shared-listening-banner` và `#shared-room-indicator`.
 - `nearby.js`: tìm người dùng online; có nút mời nghe chung và gọi `window.inviteForSharedListening(...)`.
-- `shared-listening.js`: đã xử lý lời mời, Host/Guest, Supabase Realtime Presence, WebRTC, broadcast trạng thái phát, nhận trạng thái phát và rời phòng.
+- `shared-listening.js`: xử lý Host/Guest, WebRTC và đồng bộ phát; phòng theo mã dùng MongoDB Auth API trên Render cùng polling Presence/broadcast. Luồng tìm người dùng online trong `nearby.js` vẫn phụ thuộc Supabase.
 - `style.css`: có CSS cho banner và room indicator.
 
 # Những gì đã có
 
-1. Người dùng có thể gửi lời mời nghe chung tới người đang online qua luồng Nearby.
-2. Người nhận có thể chấp nhận hoặc từ chối lời mời.
-3. Khi lời mời được chấp nhận, Host/Guest tham gia một Supabase Realtime channel.
-4. Presence được dùng để theo dõi thành viên; Host tạo WebRTC peer connection.
-5. Host phát snapshot trạng thái bài hát và Guest áp dụng snapshot.
-6. Có banner thông báo đang nghe chung và nút rời phòng.
+1. Phòng theo mã được tạo/tham gia qua MongoDB API bằng phiên Bearer của tài khoản SpotiSiX.
+2. Presence và sự kiện đồng bộ được polling qua Render; tọa độ chỉ giữ tạm trong bộ nhớ của dịch vụ.
+3. Host tạo WebRTC peer connection, phát snapshot trạng thái bài hát và Guest áp dụng snapshot.
+4. Có banner thông báo đang nghe chung và nút rời phòng.
+
+Luồng tìm người dùng online/mời trực tiếp trong Nearby vẫn phụ thuộc Supabase client/config và tách biệt với API phòng theo mã.
 
 # Những gì chưa thể xác nhận là hoàn thành
 
