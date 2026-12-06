@@ -302,6 +302,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   audioPlayer.addEventListener('timeupdate', updateNativeAudioProgress);
   audioPlayer.addEventListener('loadedmetadata', updateNativeAudioDuration);
   audioPlayer.addEventListener('ended', handleNativeAudioEnded);
+  const logSharedAudioDiagnostic = (eventName, extra = {}) => {
+    if (!sharedListeningRole) return;
+    console.debug('[shared-audio]', eventName, {
+      role: sharedListeningRole,
+      trackId: sharedTrackMetadata?.trackId || songs[state.currentSong]?.id || null,
+      desiredPlaying: sharedPlaybackDesired,
+      paused: audioPlayer.paused,
+      readyState: audioPlayer.readyState,
+      networkState: audioPlayer.networkState,
+      currentTime: Number.isFinite(audioPlayer.currentTime)
+        ? Number(audioPlayer.currentTime.toFixed(2))
+        : null,
+      ...extra,
+    });
+  };
+  ['play', 'pause', 'waiting', 'stalled', 'error'].forEach(eventName => {
+    audioPlayer.addEventListener(eventName, () => {
+      logSharedAudioDiagnostic(eventName, eventName === 'error'
+        ? { errorCode: audioPlayer.error?.code || null }
+        : {});
+    });
+  });
   ['play', 'pause', 'seeked'].forEach(eventName => {
     audioPlayer.addEventListener(eventName, () => {
       if (sharedListeningRole === 'host') {
@@ -391,7 +413,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const song = songs[index];
     if (audioPlayer && song.audioSrc) {
-      audioPlayer.pause();
+      if (!audioPlayer.paused) audioPlayer.pause();
       audioPlayer.src = song.audioSrc;
       audioPlayer.load();
       if (audioPlayer.readyState < HTMLMediaElement.HAVE_METADATA) {
@@ -460,6 +482,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   function playSharedAudio({ requireReady = true, throwOnError = false } = {}) {
     if (!audioPlayer) return Promise.resolve(false);
+    if (!sharedPlaybackDesired) return Promise.resolve(false);
+    if (!audioPlayer.paused) return Promise.resolve(true);
     if (sharedPlayPromise) {
       return throwOnError
         ? sharedPlayPromise.then(played => played || playSharedAudio({ requireReady, throwOnError }))
@@ -509,7 +533,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   window.applySharedPlaybackSnapshot = function applySharedPlaybackSnapshot(snapshot, { allowSeek = false } = {}) {
     if (suppressSharedPlaybackUntilUserAction) return;
-    latestSharedPlaybackSnapshot = snapshot;
+    const incomingSnapshot = snapshot;
+    snapshot = window.mergeSharedPlaybackSnapshot(latestSharedPlaybackSnapshot, incomingSnapshot);
+    if (!snapshot?.trackId) return;
+    const hasPlaybackStateUpdate = typeof incomingSnapshot?.isPlaying === 'boolean';
+    const previousDesiredPlaying = sharedPlaybackDesired;
     const syncSequence = ++sharedAudioSyncSequence;
     if (sharedAudioReadyHandler) {
       audioPlayer.removeEventListener('canplay', sharedAudioReadyHandler);
@@ -546,7 +574,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const directSource = sharedTrackMetadata.audioSrc;
     const canPlayDirectly = directSource && !/^(blob:|data:)/i.test(directSource);
-    sharedPlaybackDesired = Boolean(snapshot.isPlaying);
+    if (typeof snapshot.isPlaying === 'boolean') {
+      sharedPlaybackDesired = snapshot.isPlaying;
+    }
+    latestSharedPlaybackSnapshot = snapshot;
+    if (isNewSharedTrack || (hasPlaybackStateUpdate && previousDesiredPlaying !== sharedPlaybackDesired)) {
+      logSharedAudioDiagnostic('room-state', {
+        trackChanged: isNewSharedTrack,
+        isPlaying: sharedPlaybackDesired,
+        stateUpdated: hasPlaybackStateUpdate,
+      });
+    }
     if (canPlayDirectly) {
       sharedRemoteAudio = true;
       sharedDirectAudio = true;
@@ -555,7 +593,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (audioPlayer.src !== sourceUrl || audioPlayer.srcObject) {
         sharedPlayRequestId += 1;
         sharedPlayPromise = null;
-        audioPlayer.pause();
+        if (!audioPlayer.paused) audioPlayer.pause();
         audioPlayer.srcObject = null;
         audioPlayer.src = sourceUrl;
         audioPlayer.load();
@@ -568,7 +606,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const drift = targetTime - audioPlayer.currentTime;
         const correction = window.getSharedPlaybackCorrection(
           drift,
-          Boolean(snapshot.isPlaying),
+          sharedPlaybackDesired,
           allowSeek || isNewSharedTrack,
         );
         if (correction.seek) audioPlayer.currentTime = targetTime;
@@ -587,7 +625,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isNewSharedTrack && !audioPlayer.srcObject) {
         sharedPlayRequestId += 1;
         sharedPlayPromise = null;
-        audioPlayer.pause();
+        if (!audioPlayer.paused) audioPlayer.pause();
         audioPlayer.removeAttribute('src');
         audioPlayer.load();
       }
@@ -603,10 +641,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // snapshot của Host đã được bù độ trễ trong shared-listening.js.
     if (sharedRemoteAudio && sharedPlaybackDesired) {
       if (!sharedDirectAudio) requestSharedAudioPlayback();
-    } else if (sharedRemoteAudio && !sharedPlaybackDesired) {
+    } else if (sharedRemoteAudio && hasPlaybackStateUpdate &&
+        snapshot.isPlaying === false && !audioPlayer.paused) {
       audioPlayer.pause();
     }
-    if (!snapshot.isPlaying) {
+    if (hasPlaybackStateUpdate && snapshot.isPlaying === false) {
       window.clearTimeout(sharedAudioWatchdog);
       sharedAudioWatchdog = null;
       window.clearTimeout(sharedAudioStallTimer);
@@ -616,7 +655,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     state.elapsed = expectedTime;
     state.progress = snapshot.duration ? expectedTime / snapshot.duration : 0;
-    state.isPlaying = snapshot.isPlaying;
+    state.isPlaying = sharedPlaybackDesired;
     window.dispatchEvent(new CustomEvent('spotisix:shared-playback-updated', { detail: sharedTrackMetadata }));
     document.getElementById('npb-title').textContent = snapshot.title;
     document.getElementById('npb-artist').textContent = snapshot.artist;
@@ -648,7 +687,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     sharedAudioStallTimer = null;
     sharedPlayRequestId += 1;
     sharedPlayPromise = null;
-    audioPlayer.pause();
+    if (!audioPlayer.paused) audioPlayer.pause();
     audioPlayer.removeAttribute('src');
     audioPlayer.srcObject = stream;
     if (!shouldAutoplay) return;
@@ -659,7 +698,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       window.allowSharedPlaybackFromUserAction();
       if (!sharedPlaybackDesired) {
-        audioPlayer.pause();
+        if (!audioPlayer.paused) audioPlayer.pause();
         return;
       }
       if (sharedDirectAudio && latestSharedPlaybackSnapshot &&
@@ -705,7 +744,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       sharedAudioReadyHandler = null;
     }
     if (audioPlayer) {
-      audioPlayer.pause();
+      if (!audioPlayer.paused) audioPlayer.pause();
       audioPlayer.srcObject = null;
       audioPlayer.playbackRate = 1;
     }
@@ -4836,18 +4875,19 @@ function togglePlay(e) {
   }
   if (songs[state.currentSong].audioSrc && audioPlayer) {
     if (state.isPlaying) {
-      audioPlayer.pause();
+      if (!audioPlayer.paused) audioPlayer.pause();
       state.isPlaying = false;
       syncPlayIcons();
     } else {
-      audioPlayer.play().then(() => {
-        state.isPlaying = true;
-        syncPlayIcons();
-      }).catch(error => {
-        state.isPlaying = false;
-        syncPlayIcons();
-        showAppToast(`Không thể phát tệp âm thanh: ${error.message}`);
-      });
+      state.isPlaying = true;
+      syncPlayIcons();
+      if (audioPlayer.paused) {
+        audioPlayer.play().catch(error => {
+          state.isPlaying = false;
+          syncPlayIcons();
+          showAppToast(`Không thể phát tệp âm thanh: ${error.message}`);
+        });
+      }
     }
     return;
   }

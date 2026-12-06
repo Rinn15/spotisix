@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const getSharedPlaybackCorrection = require('../js/shared-playback-sync.js');
+const { mergeSharedPlaybackSnapshot } = getSharedPlaybackCorrection;
 
 test('small playback drift is corrected gently without seeking', () => {
   assert.deepEqual(getSharedPlaybackCorrection(0.5, true), {
@@ -54,4 +55,35 @@ test('explicit changes seek and paused snapshots only seek beyond the threshold'
     seek: true,
     playbackRate: 1,
   });
+});
+
+test('partial playback snapshots preserve the latest authoritative play state', () => {
+  const playing = {
+    trackId: 'track-a',
+    currentTime: 32,
+    isPlaying: true,
+    audioSrc: '/track-a.mp3',
+  };
+
+  assert.deepEqual(
+    mergeSharedPlaybackSnapshot(playing, { currentTime: 33 }),
+    { ...playing, currentTime: 33 },
+  );
+  assert.deepEqual(
+    mergeSharedPlaybackSnapshot(playing, { isPlaying: undefined }),
+    playing,
+  );
+  assert.equal(mergeSharedPlaybackSnapshot(playing, { isPlaying: false }).isPlaying, false);
+});
+
+test('a new track does not inherit the previous track position or source', () => {
+  assert.deepEqual(
+    mergeSharedPlaybackSnapshot({
+      trackId: 'track-a',
+      currentTime: 32,
+      isPlaying: true,
+      audioSrc: '/track-a.mp3',
+    }, { trackId: 'track-b', title: 'Track B' }),
+    { isPlaying: true, trackId: 'track-b', title: 'Track B' },
+  );
 });

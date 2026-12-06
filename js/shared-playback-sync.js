@@ -1,4 +1,22 @@
 (function exposeSharedPlaybackSync(global) {
+  function mergeSharedPlaybackSnapshot(previous, incoming) {
+    if (!incoming || typeof incoming !== 'object') return previous;
+
+    const hasNewTrack = Boolean(
+      incoming.trackId && incoming.trackId !== previous?.trackId,
+    );
+    const merged = hasNewTrack
+      ? (typeof previous?.isPlaying === 'boolean' ? { isPlaying: previous.isPlaying } : {})
+      : { ...(previous || {}) };
+
+    for (const [key, value] of Object.entries(incoming)) {
+      if (value === undefined || (key === 'isPlaying' && typeof value !== 'boolean')) continue;
+      merged[key] = value;
+    }
+
+    return merged;
+  }
+
   function getSharedPlaybackCorrection(driftSeconds, isPlaying, allowSeek = false) {
     const drift = Number.isFinite(driftSeconds) ? driftSeconds : 0;
     const absoluteDrift = Math.abs(drift);
@@ -14,7 +32,9 @@
   }
 
   global.getSharedPlaybackCorrection = getSharedPlaybackCorrection;
+  global.mergeSharedPlaybackSnapshot = mergeSharedPlaybackSnapshot;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = getSharedPlaybackCorrection;
+    module.exports.mergeSharedPlaybackSnapshot = mergeSharedPlaybackSnapshot;
   }
 })(globalThis);
