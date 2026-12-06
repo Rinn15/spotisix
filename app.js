@@ -1302,11 +1302,6 @@ function renderMoodRecommendations(moodId, filterTag = activeMoodFilterTag) {
         <span class="mood-rec-art-emoji">${mood.emoji}</span>
       </div>
       <div class="mood-rec-info">
-        <div class="mood-rec-eyebrow">
-          <span class="mood-sparkle">✨</span>
-          <span>DANH SÁCH ĐỀ XUẤT CHO TÂM TRẠNG</span>
-          <span class="mood-badge-vibe">${mood.badge}</span>
-        </div>
         <h2 class="mood-rec-title">Giai Điệu ${mood.name}</h2>
         <p class="mood-rec-desc">${mood.description}</p>
         <div class="mood-rec-meta">
@@ -1523,11 +1518,6 @@ function renderMoodView() {
           <span class="mood-rec-art-emoji">${activeMood.emoji}</span>
         </div>
         <div class="mood-rec-info">
-          <div class="mood-rec-eyebrow">
-            <span class="mood-sparkle">✨</span>
-            <span>DANH SÁCH ĐỀ XUẤT CHO TÂM TRẠNG</span>
-            <span class="mood-badge-vibe">${activeMood.badge}</span>
-          </div>
           <h2 class="mood-rec-title">Giai Điệu ${activeMood.name}</h2>
           <p class="mood-rec-desc">${activeMood.description}</p>
           <div class="mood-rec-meta">
@@ -3181,6 +3171,7 @@ async function publishAudioFiles(fileList) {
   const uploadStatus = document.getElementById('community-upload-status');
   const setUploadStatus = (message, isError = false) => {
     uploadStatus.textContent = message;
+    uploadStatus.hidden = false;
     uploadStatus.classList.toggle('is-error', isError);
   };
 
@@ -3566,15 +3557,6 @@ async function initializeAuth() {
 function setAuthSession(session) {
   const authenticated = Boolean(session?.user);
   window.getSpotiSixUserKey = () => session?.user?.id || '';
-  const uploadStatus = document.getElementById('community-upload-status');
-  if (uploadStatus && !uploadStatus.classList.contains('is-error')) {
-    const cloudflare = getCloudflareConfig();
-    uploadStatus.textContent = !cloudflare.enabled || !cloudflare.uploadEndpoint || !cloudflare.publicUrl
-      ? 'Đăng nhạc công khai hiện chưa được cấu hình.'
-      : authenticated
-        ? 'Giới hạn miễn phí: 50 MB/tệp, 500 MB/tài khoản, 5 bài/ngày; thư viện dừng nhận nhạc khi đạt 5 GiB.'
-        : 'Đăng nhập SpotiSix trước khi đăng nhạc công khai.';
-  }
   const nearbyName = session?.user?.user_metadata?.display_name || session?.user?.email?.split('@')[0] || '';
   window.setNearbyIdentity?.(nearbyName);
   window.getNearbySupabaseClient = () => supabaseClient;
@@ -4760,7 +4742,6 @@ function escapeSearchHtml(str) {
 
 function handleSearch(q) {
   const container = document.getElementById('search-results-container');
-  const browse = document.getElementById('browse-categories');
   const uploadPanel = document.querySelector('#view-search .community-music-panel');
   const results = document.getElementById('search-results');
   q = q.trim();
@@ -4768,12 +4749,10 @@ function handleSearch(q) {
     clearTimeout(spotifySearchTimeout);
     spotifySearchRequestId++;
     container.classList.add('hidden');
-    browse.classList.remove('hidden');
     if (uploadPanel) uploadPanel.classList.remove('hidden');
     return;
   }
   container.classList.remove('hidden');
-  browse.classList.add('hidden');
   if (uploadPanel) uploadPanel.classList.add('hidden');
   clearTimeout(spotifySearchTimeout);
   const requestId = ++spotifySearchRequestId;
@@ -4906,11 +4885,6 @@ async function searchPublishedTracks(query, requestId, rawQuery = '') {
     message.textContent = `Không thể tìm trong thư viện trực tuyến: ${error.message || 'Lỗi kết nối máy chủ.'}`;
     section.appendChild(message);
   }
-}
-
-function searchCategory(cat) {
-  document.getElementById('search-input').value = cat;
-  handleSearch(cat);
 }
 
 // ─── Spotify ─────────────────────────────────────────────────────
