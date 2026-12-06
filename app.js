@@ -845,11 +845,22 @@ function splitUploadedTitleCredit(title) {
 
 function resolveUploadedTrackMetadata(track) {
   let title = normalizeUploadedTitle(track?.title);
-  let artist = normalizeUploadedArtist(track?.artist);
   const uploaderName = String(track?.uploader_name || '').trim();
-  const artistIsUploader = uploaderName
-    && normalizeSearchText(artist) === normalizeSearchText(uploaderName);
-  const artistIsGenericUploader = /^(administrator|người dùng spotisix)$/i.test(artist);
+  const artistCandidates = [
+    track?.artist,
+    track?.artist_name,
+    Array.isArray(track?.artists) ? track.artists.join(', ') : track?.artists,
+  ].map(normalizeUploadedArtist);
+  const isUploaderName = value => Boolean(uploaderName)
+    && normalizeSearchText(value) === normalizeSearchText(uploaderName);
+  const isGenericUploader = value => /^(administrator|người dùng spotisix)$/i.test(value);
+  const isUnknownArtist = value => /^không rõ nghệ sĩ$/i.test(value);
+  let artist = artistCandidates.find(candidate =>
+    !isUploaderName(candidate) && !isGenericUploader(candidate) && !isUnknownArtist(candidate))
+    || artistCandidates[0]
+    || 'Không rõ nghệ sĩ';
+  const artistIsUploader = isUploaderName(artist);
+  const artistIsGenericUploader = isGenericUploader(artist);
   const artistIsUnknown = !artist || /^không rõ nghệ sĩ$/i.test(artist);
   const credit = splitUploadedTitleCredit(title);
 

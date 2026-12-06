@@ -81,6 +81,23 @@ test('normalizes upload titles and multi-artist credits without using uploader n
     title: 'Song',
     artist: 'Không rõ nghệ sĩ',
   });
+  assert.deepEqual(resolvePublishedTrackMetadata({
+    title: 'Song',
+    artist: 'Không rõ nghệ sĩ',
+    artist_name: 'Actual Artist',
+    artists: ['Other Artist'],
+  }), {
+    title: 'Song',
+    artist: 'Actual Artist',
+  });
+  assert.deepEqual(resolvePublishedTrackMetadata({
+    title: 'Song',
+    artist: '',
+    artists: ['Artist One', 'Artist Two'],
+  }), {
+    title: 'Song',
+    artist: 'Artist One, Artist Two',
+  });
   assert.deepEqual(normalizeMusicMetadata({
     title: '  My_Song_(Karaoke) ',
     artist: 'Artist A & Artist B',

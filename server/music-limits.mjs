@@ -94,14 +94,31 @@ export function normalizeMusicMetadata(body) {
   return { title, artist };
 }
 
-export function resolvePublishedTrackMetadata({ title: sourceTitle, artist: sourceArtist, uploaderName }) {
+export function resolvePublishedTrackMetadata({
+  title: sourceTitle,
+  artist: sourceArtist,
+  artist_name: artistName,
+  artists,
+  uploaderName,
+}) {
   let title = normalizeMusicTitle(sourceTitle);
-  let artist = normalizeMusicArtist(sourceArtist);
   const uploader = normalizeMusicArtist(uploaderName);
-  const artistIsUploader = Boolean(uploader)
-    && normalizeSearchText(artist) === normalizeSearchText(uploader);
-  const artistIsGenericUploader = /^(administrator|người dùng spotisix)$/i.test(artist);
-  const artistIsUnknown = !artist || /^không rõ nghệ sĩ$/i.test(artist);
+  const candidates = [
+    sourceArtist,
+    artistName,
+    Array.isArray(artists) ? artists.join(', ') : artists,
+  ].map(normalizeMusicArtist).filter(Boolean);
+  const isUploaderName = value => Boolean(uploader)
+    && normalizeSearchText(value) === normalizeSearchText(uploader);
+  const isGenericUploader = value => /^(administrator|người dùng spotisix)$/i.test(value);
+  const isUnknownArtist = value => /^không rõ nghệ sĩ$/i.test(value);
+  let artist = candidates.find(candidate =>
+    !isUploaderName(candidate) && !isGenericUploader(candidate) && !isUnknownArtist(candidate))
+    || candidates[0]
+    || '';
+  const artistIsUploader = isUploaderName(artist);
+  const artistIsGenericUploader = isGenericUploader(artist);
+  const artistIsUnknown = !artist || isUnknownArtist(artist);
   const credit = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
 
   if (credit && (artistIsUploader || artistIsGenericUploader || artistIsUnknown)) {
