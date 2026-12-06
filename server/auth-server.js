@@ -11,6 +11,10 @@ import {
   SharedRoomRealtime,
 } from './shared-listening-rooms.mjs';
 import {
+  createNearbyPresenceService,
+  NearbyPresenceError,
+} from './nearby-presence.mjs';
+import {
   MAX_GLOBAL_MUSIC_BYTES,
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
@@ -45,10 +49,16 @@ const trackMoodOverrides = database.collection('track_mood_overrides');
 const musicUsage = database.collection('music_usage');
 const musicUploadAttempts = database.collection('music_upload_attempts');
 const sharedListeningRooms = database.collection('shared_listening_rooms');
+const nearbyPresences = database.collection('nearby_presences');
+const nearbyEvents = database.collection('nearby_events');
 const sharedRoomRealtime = new SharedRoomRealtime();
 const listeningRoomService = createListeningRoomService({
   rooms: sharedListeningRooms,
   realtime: sharedRoomRealtime,
+});
+const nearbyPresenceService = createNearbyPresenceService({
+  presences: nearbyPresences,
+  events: nearbyEvents,
 });
 const sharedRoomRealtimeSweep = setInterval(() => sharedRoomRealtime.pruneExpired(), 60_000);
 sharedRoomRealtimeSweep.unref();
@@ -70,6 +80,10 @@ await Promise.all([
   publishedTracks.createIndex({ uploader_id: 1, created_at: -1 }),
   sharedListeningRooms.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
   sharedListeningRooms.createIndex({ 'members.user_id': 1, 'members.last_seen_at': -1 }),
+  nearbyPresences.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
+  nearbyPresences.createIndex({ user_id: 1, expires_at: -1 }),
+  nearbyEvents.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
+  nearbyEvents.createIndex({ recipient_session_id: 1, _id: 1 }),
   musicUsage.updateOne({ _id: 'global' }, { $setOnInsert: { usedBytes: 0 } }, { upsert: true }),
   musicUploadAttempts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
 ]);
@@ -255,6 +269,62 @@ const server = createServer(async (request, response) => {
         ));
         return;
       }
+    }
+
+    if (pathname === '/nearby/presence/start' && request.method === 'POST') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Bạn cần đăng nhập tài khoản SpotiSiX.' });
+        return;
+      }
+      const body = await readJson(request);
+      sendJson(response, 200, await nearbyPresenceService.start(session.user, {
+        sessionId: body.session_id,
+        displayName: body.display_name,
+      }));
+      return;
+    }
+
+    if (pathname === '/nearby/presence' && request.method === 'GET') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Bạn cần đăng nhập tài khoản SpotiSiX.' });
+        return;
+      }
+      const url = new URL(request.url || '/', 'http://localhost');
+      sendJson(response, 200, await nearbyPresenceService.list(
+        session.user,
+        url.searchParams.get('session_id'),
+        url.searchParams.get('after'),
+      ));
+      return;
+    }
+
+    if (pathname === '/nearby/presence/stop' && request.method === 'POST') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Bạn cần đăng nhập tài khoản SpotiSiX.' });
+        return;
+      }
+      const body = await readJson(request);
+      sendJson(response, 200, await nearbyPresenceService.stop(session.user, body.session_id));
+      return;
+    }
+
+    if (pathname === '/nearby/events' && request.method === 'POST') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Bạn cần đăng nhập tài khoản SpotiSiX.' });
+        return;
+      }
+      const body = await readJson(request);
+      sendJson(response, 201, await nearbyPresenceService.sendEvent(session.user, {
+        senderSessionId: body.sender_session_id,
+        targetSessionId: body.target_session_id,
+        event: body.event,
+        payload: body.payload,
+      }));
+      return;
     }
 
     const profilePath = pathname.match(/^\/users\/([^/]+)\/profile$/i);
@@ -618,6 +688,10 @@ const server = createServer(async (request, response) => {
     sendJson(response, 404, { error: 'Not found.' });
   } catch (error) {
     if (error instanceof ListeningRoomError) {
+      sendJson(response, error.status, { error: error.message });
+      return;
+    }
+    if (error instanceof NearbyPresenceError) {
       sendJson(response, error.status, { error: error.message });
       return;
     }

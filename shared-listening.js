@@ -109,10 +109,15 @@ window.inviteForSharedListening = async function inviteForSharedListening(target
   const isAlreadyInRoom = Boolean(roomChannel && roomId && roomRole);
   if (!isAlreadyInRoom && !getHostAudioStream()) return;
 
-  const inviteRoomId = roomId || pendingRoomId || globalThis.crypto?.randomUUID?.();
-  if (!inviteRoomId) {
-    showAppToast('Trình duyệt không hỗ trợ tạo phòng nghe chung an toàn.');
-    return;
+  let inviteRoomId = roomId || pendingRoomId;
+  if (!isAlreadyInRoom && !inviteRoomId) {
+    try {
+      const createdRoom = await callRoomAPI('create_room', { p_client_id: clientId });
+      inviteRoomId = createdRoom.room_code;
+    } catch (error) {
+      showAppToast(error instanceof Error ? error.message : 'Không thể tạo phòng nghe chung.');
+      return;
+    }
   }
   if (!isAlreadyInRoom) pendingRoomId = inviteRoomId;
   const inviteId = globalThis.crypto?.randomUUID?.() || `invite-${Date.now()}`;
@@ -121,10 +126,17 @@ window.inviteForSharedListening = async function inviteForSharedListening(target
     if (!pending) return;
     pendingInviteResponses.delete(inviteId);
     pending.reject(new Error(`${displayName} chưa phản hồi lời mời nghe chung.`));
-    if (!pendingInviteResponses.size && !roomChannel) pendingRoomId = null;
+    void releaseUnusedInviteRoom(pending.roomCode);
   }, 30000);
   const responsePromise = new Promise((resolve, reject) => {
-    pendingInviteResponses.set(inviteId, { targetSessionKey, ownSessionKey, resolve, reject, timeoutId });
+    pendingInviteResponses.set(inviteId, {
+      targetSessionKey,
+      ownSessionKey,
+      roomCode: inviteRoomId,
+      resolve,
+      reject,
+      timeoutId,
+    });
   });
 
   try {
@@ -142,7 +154,7 @@ window.inviteForSharedListening = async function inviteForSharedListening(target
     if (status !== 'ok') throw new Error(`Không thể gửi lời mời (${status || 'Realtime'}).`);
     const response = await responsePromise;
     if (!response.accepted) {
-      if (!pendingInviteResponses.size && !roomChannel) pendingRoomId = null;
+      await releaseUnusedInviteRoom(inviteRoomId);
       showAppToast(`${displayName} đã từ chối lời mời nghe chung.`);
       return;
     }
@@ -165,10 +177,23 @@ window.inviteForSharedListening = async function inviteForSharedListening(target
   } catch (error) {
     window.clearTimeout(timeoutId);
     pendingInviteResponses.delete(inviteId);
-    if (!pendingInviteResponses.size && !roomChannel) pendingRoomId = null;
+    await releaseUnusedInviteRoom(inviteRoomId);
     showAppToast(error instanceof Error ? error.message : 'Không thể mời nghe chung.');
   }
 };
+
+async function releaseUnusedInviteRoom(roomCode) {
+  if (!roomCode || pendingRoomId !== roomCode || pendingInviteResponses.size || roomChannel) return;
+  pendingRoomId = null;
+  try {
+    await callRoomAPI('leave_room', {
+      p_room_code: roomCode,
+      p_client_id: clientId,
+    });
+  } catch (error) {
+    console.warn('Không thể dọn phòng sau lời mời nghe chung.', error);
+  }
+}
 
 window.receiveSharedListeningInvite = function receiveSharedListeningInvite(payload) {
   if (roomRole) {

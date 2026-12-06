@@ -23,7 +23,8 @@ Các thành phần đã tìm thấy trên nhánh `main`:
 
 - `index.html`: đã có `#shared-listening-banner` và `#shared-room-indicator`.
 - `nearby.js`: tìm người dùng online; có nút mời nghe chung và gọi `window.inviteForSharedListening(...)`.
-- `shared-listening.js`: xử lý Host/Guest, WebRTC và đồng bộ phát; phòng theo mã dùng MongoDB Auth API trên Render cùng polling Presence/broadcast. Luồng tìm người dùng online trong `nearby.js` vẫn phụ thuộc Supabase.
+- `shared-listening.js`: xử lý Host/Guest, WebRTC và đồng bộ phát; phòng theo mã dùng MongoDB Auth API trên Render cùng polling Presence/broadcast.
+- `nearby.js`: dùng MongoDB Auth API để đăng ký presence, tìm người online và chuyển lời mời; heartbeat gia hạn presence, TTL tự dọn phiên bị mất kết nối.
 - `style.css`: có CSS cho banner và room indicator.
 
 # Những gì đã có
@@ -33,7 +34,7 @@ Các thành phần đã tìm thấy trên nhánh `main`:
 3. Host tạo WebRTC peer connection, phát snapshot trạng thái bài hát và Guest áp dụng snapshot.
 4. Có banner thông báo đang nghe chung và nút rời phòng.
 
-Luồng tìm người dùng online/mời trực tiếp trong Nearby vẫn phụ thuộc Supabase client/config và tách biệt với API phòng theo mã.
+Việc tìm kiếm Nearby dừng presence trên API khi người dùng hủy hoặc đóng modal; MongoDB TTL là lớp dọn dự phòng khi trình duyệt/thiết bị rời mạng đột ngột.
 
 # Những gì chưa thể xác nhận là hoàn thành
 

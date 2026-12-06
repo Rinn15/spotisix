@@ -4186,6 +4186,7 @@ async function submitAuth(event) {
 }
 
 async function signOut() {
+  await window.stopNearbyDiscovery?.();
   clearDemoSession();
   if (mongoAuthConfig?.enabled && mongoAuthConfig.endpoint) {
     try {
