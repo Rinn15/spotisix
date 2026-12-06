@@ -8,6 +8,7 @@ const runtimeAssets = [
   'mongo-auth-config.js',
   'cloudflare-upload-config.js',
   'js/shared-playback-sync.js',
+  'js/playlist-utils.js',
   'js/listening-room-channel.mjs',
   'nearby.js',
   'shared-listening.js',

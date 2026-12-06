@@ -821,26 +821,28 @@
           <button class="glass-action" onclick="showView('settings')">Quản lý cài đặt <span>↗</span></button>
         </section>
         <section class="account-card glass-panel">
-          <h2>Tài khoản</h2><button class="account-row" onclick="showAccountNotice('Chỉnh sửa thông tin cá nhân')"><span
+          <h2>Tài khoản</h2><button class="account-row" onclick="showAccountNotice('Chỉnh sửa thông tin cá nhân', this)"><span
               class="account-row-icon">✎</span><span>Chỉnh sửa thông tin cá nhân</span><b>›</b></button><button
-            class="account-row" onclick="showAccountNotice('Khôi phục danh sách phát')"><span
+            class="account-row" onclick="showAccountNotice('Khôi phục danh sách phát', this)"><span
               class="account-row-icon">↻</span><span>Khôi phục danh sách phát</span><b>›</b></button>
+          <p class="account-notice" hidden role="status" aria-live="polite"></p>
         </section>
         <section class="account-card glass-panel">
           <h2>Bảo mật và quyền riêng tư</h2><button class="account-row"
-            onclick="showAccountNotice('Quản lý ứng dụng')"><span class="account-row-icon">▦</span><span>Quản lý ứng
+            onclick="showAccountNotice('Quản lý ứng dụng', this)"><span class="account-row-icon">▦</span><span>Quản lý ứng
               dụng</span><b>›</b></button><button class="account-row" onclick="showView('privacy')"><span
               class="account-row-icon">◉</span><span>Quyền riêng tư của tài khoản</span><b>›</b></button><button
-            class="account-row" onclick="showAccountNotice('Xác minh 2 bước')"><span
+            class="account-row" onclick="showAccountNotice('Xác minh 2 bước', this)"><span
               class="account-row-icon">▣</span><span>Xác minh 2 bước</span><b>›</b></button><button class="account-row"
             onclick="signOut()"><span class="account-row-icon">↗</span><span>Đăng xuất khỏi tài
               khoản</span><b>›</b></button>
+          <p class="account-notice" hidden role="status" aria-live="polite"></p>
         </section>
         <section class="account-card glass-panel">
-          <h2>Trợ giúp</h2><button class="account-row" onclick="showAccountNotice('Trung tâm hỗ trợ SpotiSix')"><span
+          <h2>Trợ giúp</h2><button class="account-row" onclick="showAccountNotice('Trung tâm hỗ trợ SpotiSix', this)"><span
               class="account-row-icon">?</span><span>Trung tâm hỗ trợ SpotiSix</span><b>›</b></button>
+          <p class="account-notice" hidden role="status" aria-live="polite"></p>
         </section>
-        <p class="account-notice" id="account-notice" role="status" aria-live="polite"></p>
       </div>
     </div>
 
@@ -1394,6 +1396,7 @@
   <script src="cloudflare-upload-config.js" vite-ignore></script>
   <script src="js/recommendation.js" vite-ignore></script>
   <script src="js/shared-playback-sync.js" vite-ignore></script>
+  <script src="js/playlist-utils.js" vite-ignore></script>
   <script src="app.js" vite-ignore></script>
   <script src="lyrics.js" vite-ignore></script>
   <script type="module" src="nearby.js"></script>

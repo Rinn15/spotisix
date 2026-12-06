@@ -203,6 +203,7 @@ let privateSession = localStorage.getItem(privacyModeKey) === 'true';
 let librarySearchQuery = '';
 let seekingPointerId = null;
 let volumePointerId = null;
+const countPlaylistTracks = window.countAvailablePlaylistTracks;
 
 // ─── Music library manifest ───────────────────────────────────────
 // Add tracks with a unique catalogTrackId in music/tracks.json; app.js does not need editing.
@@ -2057,7 +2058,7 @@ function initializePlaylistFeatures() {
         .map(item => ({
           id: item.id,
           name: item.name.trim().slice(0, 40),
-          tracks: item.tracks.filter(index => Number.isInteger(index) && index >= 0 && index < songs.length),
+          tracks: item.tracks.filter(index => Number.isInteger(index) && index >= 0),
           cover: typeof item.cover === 'string' ? item.cover : 'album_lumina.jpg',
           custom: true,
         }))
@@ -2065,7 +2066,7 @@ function initializePlaylistFeatures() {
     }
     const liked = JSON.parse(localStorage.getItem(likedSongsStorageKey) || '[]');
     if (Array.isArray(liked)) {
-      state.likedSongs = new Set(liked.map(Number).filter(index => Number.isInteger(index) && index >= 0 && index < songs.length));
+      state.likedSongs = new Set(liked.map(Number).filter(index => Number.isInteger(index) && index >= 0));
     }
     const storedPinned = JSON.parse(localStorage.getItem(pinnedPlaylistsStorageKey) || '[]');
     if (Array.isArray(storedPinned)) {
@@ -2217,6 +2218,7 @@ function renderSidebarSongs() {
     info.className = 'playlist-info';
     const title = document.createElement('span');
     title.className = 'playlist-name';
+    title.title = song.title;
     title.textContent = song.title;
 
     const subtitle = document.createElement('span');
@@ -2372,6 +2374,7 @@ function renderPlaylistCollections() {
       info.className = 'playlist-info';
       const title = document.createElement('span');
       title.className = 'playlist-name';
+      title.title = playlist.name;
       if (isPinned) {
         const pinIcon = document.createElement('span');
         pinIcon.className = 'playlist-pinned-badge';
@@ -2383,7 +2386,7 @@ function renderPlaylistCollections() {
 
       const subtitle = document.createElement('span');
       subtitle.className = 'playlist-meta';
-      subtitle.textContent = `Danh sách phát · ${playlist.tracks.length} bài`;
+      subtitle.textContent = `Danh sách phát · ${countPlaylistTracks(playlist.tracks, songs)} bài`;
       info.append(title, subtitle);
 
       const moreBtn = document.createElement('button');
@@ -2447,7 +2450,7 @@ function renderPlaylistCollections() {
 
       const subtitle = document.createElement('span');
       subtitle.className = 'lib-card-sub';
-      subtitle.textContent = `Playlist · ${playlist.tracks.length} bài`;
+      subtitle.textContent = `Playlist · ${countPlaylistTracks(playlist.tracks, songs)} bài`;
 
       const moreBtn = document.createElement('button');
       moreBtn.type = 'button';
@@ -2828,7 +2831,7 @@ function renderProfileCollections() {
       const name = document.createElement('span');
       name.textContent = playlist.name;
       const count = document.createElement('span');
-      count.textContent = `${playlist.tracks.length} bài`;
+      count.textContent = `${countPlaylistTracks(playlist.tracks, songs)} bài`;
       button.append(name, count);
       profilePlaylists.append(button);
     });
@@ -4289,9 +4292,17 @@ function openAccountView() {
   showView('account');
 }
 
-function showAccountNotice(message) {
-  const notice = document.getElementById('account-notice');
-  notice.textContent = `${message}: chức năng này hiện chưa được kết nối.`;
+function showAccountNotice(message, trigger) {
+  const card = trigger?.closest('.account-card');
+  const notice = card?.querySelector('.account-notice');
+  if (!notice) return;
+
+  document.querySelectorAll('.account-notice').forEach(item => {
+    item.hidden = true;
+    item.textContent = '';
+  });
+  notice.textContent = `${message}: tính năng hiện chưa được hỗ trợ.`;
+  notice.hidden = false;
 }
 
 function setSwitchState(toggle, enabled) {
@@ -4401,6 +4412,12 @@ function showView(name) {
   const view = document.getElementById('view-' + name);
   const navItem = document.getElementById('nav-' + name);
   if (!view) return;
+  if (name !== 'account') {
+    document.querySelectorAll('.account-notice').forEach(notice => {
+      notice.hidden = true;
+      notice.textContent = '';
+    });
+  }
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   view.classList.add('active');
