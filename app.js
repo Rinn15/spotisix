@@ -561,14 +561,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       sharedFallbackStream = stream;
       return;
     }
+    const shouldAutoplay = !suppressSharedPlaybackUntilUserAction;
     sharedRemoteAudio = true;
     sharedAudioNeedsGesture = false;
-    sharedPlaybackDesired = true;
+    sharedPlaybackDesired = shouldAutoplay;
     window.clearTimeout(sharedAudioWatchdog);
     sharedAudioWatchdog = null;
     audioPlayer.pause();
     audioPlayer.removeAttribute('src');
     audioPlayer.srcObject = stream;
+    if (!shouldAutoplay) return;
     try {
       await audioPlayer.play();
       window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
