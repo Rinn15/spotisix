@@ -3010,6 +3010,7 @@ body.queue-hidden .queue-panel { display: none; }
   color: inherit;
   font-size: 11px;
 }
+.shared-listening-banner button.hidden { display: none; }
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }

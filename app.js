@@ -195,6 +195,11 @@ let sharedAudioWatchdog = null;
 let sharedTrackMetadata = null;
 let previousSharedTrackId = null;
 let sharedFallbackStream = null;
+let latestSharedPlaybackSnapshot = null;
+let sharedAudioSyncSequence = 0;
+let sharedAudioReadyHandler = null;
+let sharedPlayPromise = null;
+let sharedPlayRequestId = 0;
 let spotifySearchTimeout = null;
 let spotifySearchRequestId = 0;
 const publishedTrackIndexes = new Map();
@@ -307,6 +312,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   window.getSharedPlaybackSnapshot = function getSharedPlaybackSnapshot() {
     const song = songs[state.currentSong];
+    const timestamp = Date.now();
     return {
       trackId: song.id || `${song.title}::${song.artist}`,
       title: song.title,
@@ -319,7 +325,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       lyrics: song.lyrics || '',
       currentTime: audioPlayer?.currentTime || 0,
       isPlaying: state.isPlaying,
-      timestamp: Date.now(),
+      timestamp,
+      serverTimestamp: timestamp,
     };
   };
   window.applySharedPlaybackControl = function applySharedPlaybackControl(control) {
@@ -427,6 +434,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function requestSharedAudioPlayback() {
     if (!sharedRemoteAudio || !sharedPlaybackDesired || sharedAudioNeedsGesture || !audioPlayer) return;
     if (!audioPlayer.paused) return;
+    if (audioPlayer.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
     if (sharedDirectAudio && sharedAudioWatchdog === null) {
       const trackId = sharedTrackMetadata?.trackId;
       const startingTime = audioPlayer.currentTime;
@@ -447,19 +455,72 @@ document.addEventListener('DOMContentLoaded', async () => {
         }));
       }, 12000);
     }
+    void playSharedAudio();
+  }
+  function playSharedAudio({ requireReady = true, throwOnError = false } = {}) {
+    if (!audioPlayer) return Promise.resolve(false);
+    if (sharedPlayPromise) {
+      return throwOnError
+        ? sharedPlayPromise.then(played => played || playSharedAudio({ requireReady, throwOnError }))
+        : sharedPlayPromise;
+    }
+    if (requireReady && audioPlayer.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+      return Promise.resolve(false);
+    }
+
+    const requestId = ++sharedPlayRequestId;
     const requestedSource = audioPlayer.src;
-    audioPlayer.play().then(() => {
-      if (!sharedPlaybackDesired || audioPlayer.src !== requestedSource) return;
+    const requestedStream = audioPlayer.srcObject;
+    let mediaPlayPromise;
+    try {
+      mediaPlayPromise = audioPlayer.play();
+    } catch (error) {
+      if (throwOnError) return Promise.reject(error);
+      if (error.name !== 'AbortError' && sharedPlaybackDesired) {
+        sharedAudioNeedsGesture = true;
+        window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', {
+          detail: { name: error.name, message: error.message },
+        }));
+      }
+      return Promise.resolve(false);
+    }
+
+    const playPromise = Promise.resolve(mediaPlayPromise).then(() => {
+      if (requestId !== sharedPlayRequestId || !sharedPlaybackDesired ||
+          audioPlayer.src !== requestedSource || audioPlayer.srcObject !== requestedStream) return false;
       sharedAudioNeedsGesture = false;
       window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
+      return true;
     }).catch(error => {
-      if (error.name === 'AbortError' || !sharedPlaybackDesired) return;
-      sharedAudioNeedsGesture = true;
-      window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', { detail: { message: error.message } }));
+      if (requestId === sharedPlayRequestId && error.name !== 'AbortError' && sharedPlaybackDesired) {
+        sharedAudioNeedsGesture = true;
+        window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', {
+          detail: { name: error.name, message: error.message },
+        }));
+      }
+      if (throwOnError) throw error;
+      return false;
+    }).finally(() => {
+      if (requestId === sharedPlayRequestId) sharedPlayPromise = null;
     });
+    sharedPlayPromise = playPromise;
+    return playPromise;
   }
   window.applySharedPlaybackSnapshot = function applySharedPlaybackSnapshot(snapshot, { allowSeek = false } = {}) {
     if (suppressSharedPlaybackUntilUserAction) return;
+    latestSharedPlaybackSnapshot = snapshot;
+    const syncSequence = ++sharedAudioSyncSequence;
+    if (sharedAudioReadyHandler) {
+      audioPlayer.removeEventListener('canplay', sharedAudioReadyHandler);
+      sharedAudioReadyHandler = null;
+    }
+    const snapshotTimestamp = Number.isFinite(snapshot.serverTimestamp)
+      ? snapshot.serverTimestamp
+      : snapshot.timestamp;
+    const expectedTime = Math.max(0, Number(snapshot.currentTime) || 0) +
+      (snapshot.isPlaying && Number.isFinite(snapshotTimestamp)
+        ? Math.max(0, (Date.now() - snapshotTimestamp) / 1000)
+        : 0);
     sharedTrackMetadata = {
       trackId: snapshot.trackId || null,
       title: snapshot.title,
@@ -482,37 +543,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const directSource = sharedTrackMetadata.audioSrc;
     const canPlayDirectly = directSource && !/^(blob:|data:)/i.test(directSource);
+    sharedPlaybackDesired = Boolean(snapshot.isPlaying);
     if (canPlayDirectly) {
       sharedRemoteAudio = true;
       sharedDirectAudio = true;
       audioPlayer.removeAttribute('crossorigin');
-      audioPlayer.srcObject = null;
       const sourceUrl = new URL(directSource, window.location.href).href;
-      if (audioPlayer.src !== sourceUrl) {
+      if (audioPlayer.src !== sourceUrl || audioPlayer.srcObject) {
+        sharedPlayRequestId += 1;
+        sharedPlayPromise = null;
+        audioPlayer.pause();
+        audioPlayer.srcObject = null;
         audioPlayer.src = sourceUrl;
         audioPlayer.load();
       }
       const syncPosition = () => {
-        if (!sharedDirectAudio || sharedTrackMetadata?.trackId !== snapshot.trackId ||
-            !Number.isFinite(snapshot.currentTime) || !Number.isFinite(audioPlayer.duration)) return;
-        const targetTime = Math.max(0, Math.min(snapshot.currentTime, audioPlayer.duration));
+        if (syncSequence !== sharedAudioSyncSequence || !sharedDirectAudio ||
+            sharedTrackMetadata?.trackId !== snapshot.trackId ||
+            !Number.isFinite(audioPlayer.duration)) return;
+        const targetTime = Math.max(0, Math.min(expectedTime, audioPlayer.duration));
         const drift = targetTime - audioPlayer.currentTime;
-        const correction = isNewSharedTrack
-          ? { seek: true, playbackRate: 1 }
-          : window.getSharedPlaybackCorrection(
-            drift,
-            Boolean(snapshot.isPlaying && !audioPlayer.paused),
-            allowSeek,
-          );
-        audioPlayer.playbackRate = correction.playbackRate;
+        const correction = window.getSharedPlaybackCorrection(
+          drift,
+          Boolean(snapshot.isPlaying),
+          allowSeek || isNewSharedTrack,
+        );
         if (correction.seek) audioPlayer.currentTime = targetTime;
+        audioPlayer.playbackRate = correction.playbackRate;
+        requestSharedAudioPlayback();
       };
-      if (audioPlayer.readyState >= HTMLMediaElement.HAVE_METADATA) syncPosition();
-      else if (isNewSharedTrack) audioPlayer.addEventListener('loadedmetadata', syncPosition, { once: true });
+      if (audioPlayer.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+        syncPosition();
+      } else {
+        sharedAudioReadyHandler = syncPosition;
+        audioPlayer.addEventListener('canplay', sharedAudioReadyHandler, { once: true });
+      }
     } else {
       sharedDirectAudio = false;
       audioPlayer.playbackRate = 1;
-      if (isNewSharedTrack) {
+      if (isNewSharedTrack && !audioPlayer.srcObject) {
+        sharedPlayRequestId += 1;
+        sharedPlayPromise = null;
         audioPlayer.pause();
         audioPlayer.removeAttribute('src');
         audioPlayer.load();
@@ -527,9 +598,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // currentTime của MediaStream là thời gian phát luồng nhận, không phải
     // vị trí bài hát gốc và thường không seek được. Vị trí hiển thị lấy từ
     // snapshot của Host đã được bù độ trễ trong shared-listening.js.
-    sharedPlaybackDesired = Boolean(snapshot.isPlaying);
     if (sharedRemoteAudio && sharedPlaybackDesired) {
-      requestSharedAudioPlayback();
+      if (!sharedDirectAudio) requestSharedAudioPlayback();
     } else if (sharedRemoteAudio && !sharedPlaybackDesired) {
       audioPlayer.pause();
     }
@@ -539,8 +609,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       sharedAudioNeedsGesture = false;
       window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
     }
-    state.elapsed = snapshot.currentTime;
-    state.progress = snapshot.duration ? snapshot.currentTime / snapshot.duration : 0;
+    state.elapsed = expectedTime;
+    state.progress = snapshot.duration ? expectedTime / snapshot.duration : 0;
     state.isPlaying = snapshot.isPlaying;
     window.dispatchEvent(new CustomEvent('spotisix:shared-playback-updated', { detail: sharedTrackMetadata }));
     document.getElementById('npb-title').textContent = snapshot.title;
@@ -563,41 +633,70 @@ document.addEventListener('DOMContentLoaded', async () => {
       sharedFallbackStream = stream;
       return;
     }
-    const shouldAutoplay = !suppressSharedPlaybackUntilUserAction;
+    if (audioPlayer.srcObject === stream) return;
+    const shouldAutoplay = sharedPlaybackDesired && !suppressSharedPlaybackUntilUserAction;
     sharedRemoteAudio = true;
     sharedAudioNeedsGesture = false;
-    sharedPlaybackDesired = shouldAutoplay;
     window.clearTimeout(sharedAudioWatchdog);
     sharedAudioWatchdog = null;
+    sharedPlayRequestId += 1;
+    sharedPlayPromise = null;
     audioPlayer.pause();
     audioPlayer.removeAttribute('src');
     audioPlayer.srcObject = stream;
     if (!shouldAutoplay) return;
-    try {
-      await audioPlayer.play();
-      window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
-    } catch (error) {
-      sharedAudioNeedsGesture = true;
-      window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', { detail: { message: error.message } }));
-      showAppToast(`Chạm nút phát để nghe âm thanh chung: ${error.message}`);
-    }
+    await playSharedAudio({ requireReady: false });
   };
   window.resumeSharedAudio = async function resumeSharedAudio() {
     if (!sharedRemoteAudio || !audioPlayer) throw new Error('Bạn chưa tham gia phòng nghe chung.');
     try {
       window.allowSharedPlaybackFromUserAction();
-      sharedPlaybackDesired = true;
+      if (!sharedPlaybackDesired) {
+        audioPlayer.pause();
+        return;
+      }
+      if (sharedDirectAudio && latestSharedPlaybackSnapshot &&
+          audioPlayer.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        const timestamp = Number.isFinite(latestSharedPlaybackSnapshot.serverTimestamp)
+          ? latestSharedPlaybackSnapshot.serverTimestamp
+          : latestSharedPlaybackSnapshot.timestamp;
+        const expectedTime = Math.max(0, Number(latestSharedPlaybackSnapshot.currentTime) || 0) +
+          (Number.isFinite(timestamp)
+            ? Math.max(0, (Date.now() - timestamp) / 1000)
+            : 0);
+        const targetTime = Number.isFinite(audioPlayer.duration)
+          ? Math.min(expectedTime, audioPlayer.duration)
+          : expectedTime;
+        const correction = window.getSharedPlaybackCorrection(
+          targetTime - audioPlayer.currentTime,
+          true,
+        );
+        if (correction.seek) audioPlayer.currentTime = targetTime;
+        audioPlayer.playbackRate = correction.playbackRate;
+      }
       sharedAudioNeedsGesture = false;
-      await audioPlayer.play();
-      sharedAudioNeedsGesture = false;
-      window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
+      const didPlay = await playSharedAudio({ requireReady: false, throwOnError: true });
+      if (!didPlay && sharedPlaybackDesired && audioPlayer.paused) {
+        throw new Error('Chưa thể phát luồng âm thanh. Hãy thử chạm đồng bộ lại.');
+      }
     } catch (error) {
       sharedAudioNeedsGesture = true;
-      window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', { detail: { message: error.message } }));
+      if (error.name !== 'AbortError') {
+        window.dispatchEvent(new CustomEvent('spotisix:shared-audio-blocked', {
+          detail: { name: error.name, message: error.message },
+        }));
+      }
       throw error;
     }
   };
   window.clearSharedAudio = function clearSharedAudio() {
+    sharedAudioSyncSequence += 1;
+    sharedPlayRequestId += 1;
+    sharedPlayPromise = null;
+    if (sharedAudioReadyHandler) {
+      audioPlayer?.removeEventListener('canplay', sharedAudioReadyHandler);
+      sharedAudioReadyHandler = null;
+    }
     if (audioPlayer) {
       audioPlayer.pause();
       audioPlayer.srcObject = null;
@@ -611,6 +710,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     sharedAudioWatchdog = null;
     sharedTrackMetadata = null;
     previousSharedTrackId = null;
+    latestSharedPlaybackSnapshot = null;
     sharedFallbackStream = null;
     sharedListeningRole = null;
     state.isPlaying = false;
@@ -5244,6 +5344,12 @@ function updateProgress() {
 
 function updateNativeAudioProgress() {
   if (sharedRemoteAudio) {
+    if (sharedDirectAudio && sharedListeningRole === 'guest' &&
+        Number.isFinite(audioPlayer.duration) && audioPlayer.duration > 0) {
+      state.elapsed = audioPlayer.currentTime;
+      state.progress = state.elapsed / audioPlayer.duration;
+      updateProgress();
+    }
     // Guest dùng timeline do Host gửi trong playback snapshot.
     // Không lấy currentTime của MediaStream để ghi đè vị trí bài hát.
     return;

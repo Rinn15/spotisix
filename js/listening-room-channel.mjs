@@ -8,11 +8,13 @@ export class MongoListeningRoomChannel {
     this.handlers = [];
     this.presence = {};
     this.cursor = null;
+    this.lastRoomStateId = null;
     this.active = false;
     this.presencePayload = null;
     this.pollTimer = null;
     this.heartbeatTimer = null;
     this.pollPromise = null;
+    this.lifecycleId = 0;
     this.lastErrorMessage = '';
     this.lastStatus = null;
   }
@@ -23,6 +25,8 @@ export class MongoListeningRoomChannel {
   }
 
   subscribe(callback) {
+    window.clearTimeout(this.pollTimer);
+    this.pollTimer = null;
     this.active = true;
     void this.poll().then(() => {
       if (!this.active) return;
@@ -49,6 +53,7 @@ export class MongoListeningRoomChannel {
         body: JSON.stringify({ client_id: this.clientId, presence }),
       });
       this.lastStatus = null;
+      window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = window.setInterval(() => {
         if (this.presencePayload) void this.refreshPresence();
       }, this.heartbeatIntervalMs);
@@ -88,6 +93,7 @@ export class MongoListeningRoomChannel {
 
   async unsubscribe() {
     this.active = false;
+    this.lifecycleId += 1;
     window.clearTimeout(this.pollTimer);
     window.clearInterval(this.heartbeatTimer);
     this.pollTimer = null;
@@ -98,6 +104,7 @@ export class MongoListeningRoomChannel {
 
   async poll() {
     if (this.pollPromise) return this.pollPromise;
+    const lifecycleId = this.lifecycleId;
     this.pollPromise = (async () => {
       const query = new URLSearchParams({ client_id: this.clientId });
       if (this.cursor !== null) query.set('after', String(this.cursor));
@@ -105,9 +112,29 @@ export class MongoListeningRoomChannel {
         `/listen-rooms/${this.roomCode}/channel?${query.toString()}`,
         { method: 'GET' },
       );
+      if (lifecycleId !== this.lifecycleId) return;
       this.updatePresence(data.presence || {});
-      for (const event of data.events || []) {
+      const latestTimestamp = getPlaybackTimestamp(data.roomState?.snapshot);
+      const events = (data.events || []).filter(event => {
+        if (!['playback-state', 'playback-change', 'room-state'].includes(event.event) ||
+            latestTimestamp === null) return true;
+        const eventTimestamp = getPlaybackTimestamp(event.payload?.snapshot);
+        return eventTimestamp === null || eventTimestamp >= latestTimestamp;
+      });
+      for (const event of events) {
         this.emit('broadcast', event.event, { payload: event.payload });
+      }
+      if (events.some(event => event.id === data.roomState?.id)) {
+        this.lastRoomStateId = data.roomState.id;
+      }
+
+      function getPlaybackTimestamp(snapshot) {
+        if (Number.isFinite(snapshot?.serverTimestamp)) return snapshot.serverTimestamp;
+        return Number.isFinite(snapshot?.timestamp) ? snapshot.timestamp : null;
+      }
+      if (data.roomState?.snapshot && data.roomState.id !== this.lastRoomStateId) {
+        this.lastRoomStateId = data.roomState.id;
+        this.emit('broadcast', 'room-state', { payload: { snapshot: data.roomState.snapshot } });
       }
       if (Number.isSafeInteger(data.cursor)) this.cursor = data.cursor;
     })();
@@ -120,6 +147,7 @@ export class MongoListeningRoomChannel {
 
   schedulePoll() {
     if (!this.active) return;
+    window.clearTimeout(this.pollTimer);
     this.pollTimer = window.setTimeout(async () => {
       try {
         await this.poll();
