@@ -262,14 +262,17 @@
     </form>
   </dialog>
   <dialog class="playlist-dialog" id="mood-add-track-dialog" aria-labelledby="mood-add-track-title">
-    <form id="mood-add-track-form" onsubmit="addSelectedTrackToMood(event)">
+    <form id="mood-add-track-form" onsubmit="addSelectedTracksFromPicker(event)">
       <button class="dialog-close" type="button" onclick="closeAddTrackToMoodDialog()" aria-label="Đóng">×</button>
       <span class="eyebrow">SPOTISIX · MOOD</span>
       <h2 id="mood-add-track-title">Thêm bài hát vào mood</h2>
-      <p>Chọn một hoặc nhiều bài hát trên SpotiSix. Các mood hiện có của bài hát sẽ được giữ nguyên.</p>
+      <p id="mood-add-track-description">Chọn một hoặc nhiều bài hát trên SpotiSix. Các mood hiện có của bài hát sẽ được giữ nguyên.</p>
       <p id="mood-add-track-selection-count" class="mood-add-track-selection-count" role="status" aria-live="polite">
         0 bài đã chọn
       </p>
+      <label class="mood-add-track-search-label" for="mood-add-track-search">Tìm theo tên bài hát hoặc nghệ sĩ</label>
+      <input id="mood-add-track-search" class="mood-add-track-search" type="search"
+        placeholder="Nhập tên bài hát hoặc nghệ sĩ" autocomplete="off" />
       <span class="mood-add-track-label" id="mood-add-track-label">Bài hát trên SpotiSix</span>
       <div id="mood-add-track-options" class="mood-add-track-options" role="group"
         aria-labelledby="mood-add-track-label"></div>
@@ -520,6 +523,10 @@
                 <path
                   d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" />
               </svg></button>
+            <button class="playlist-add-tracks-button" id="playlist-add-tracks"
+                onclick="openAddTracksToPlaylist()" aria-label="Thêm bài hát vào playlist" hidden>
+                <span aria-hidden="true">+</span> Thêm bài hát
+            </button>
             <button class="playlist-action-icon" onclick="downloadActivePlaylist()" aria-label="Tải playlist"><svg
                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="9" />
@@ -821,26 +828,28 @@
           <button class="glass-action" onclick="showView('settings')">Quản lý cài đặt <span>↗</span></button>
         </section>
         <section class="account-card glass-panel">
-          <h2>Tài khoản</h2><button class="account-row" onclick="showAccountNotice('Chỉnh sửa thông tin cá nhân')"><span
+          <h2>Tài khoản</h2><button class="account-row" onclick="showAccountNotice('Chỉnh sửa thông tin cá nhân', this)"><span
               class="account-row-icon">✎</span><span>Chỉnh sửa thông tin cá nhân</span><b>›</b></button><button
-            class="account-row" onclick="showAccountNotice('Khôi phục danh sách phát')"><span
+            class="account-row" onclick="showAccountNotice('Khôi phục danh sách phát', this)"><span
               class="account-row-icon">↻</span><span>Khôi phục danh sách phát</span><b>›</b></button>
+          <p class="account-notice" hidden role="status" aria-live="polite"></p>
         </section>
         <section class="account-card glass-panel">
           <h2>Bảo mật và quyền riêng tư</h2><button class="account-row"
-            onclick="showAccountNotice('Quản lý ứng dụng')"><span class="account-row-icon">▦</span><span>Quản lý ứng
+            onclick="showAccountNotice('Quản lý ứng dụng', this)"><span class="account-row-icon">▦</span><span>Quản lý ứng
               dụng</span><b>›</b></button><button class="account-row" onclick="showView('privacy')"><span
               class="account-row-icon">◉</span><span>Quyền riêng tư của tài khoản</span><b>›</b></button><button
-            class="account-row" onclick="showAccountNotice('Xác minh 2 bước')"><span
+            class="account-row" onclick="showAccountNotice('Xác minh 2 bước', this)"><span
               class="account-row-icon">▣</span><span>Xác minh 2 bước</span><b>›</b></button><button class="account-row"
             onclick="signOut()"><span class="account-row-icon">↗</span><span>Đăng xuất khỏi tài
               khoản</span><b>›</b></button>
+          <p class="account-notice" hidden role="status" aria-live="polite"></p>
         </section>
         <section class="account-card glass-panel">
-          <h2>Trợ giúp</h2><button class="account-row" onclick="showAccountNotice('Trung tâm hỗ trợ SpotiSix')"><span
+          <h2>Trợ giúp</h2><button class="account-row" onclick="showAccountNotice('Trung tâm hỗ trợ SpotiSix', this)"><span
               class="account-row-icon">?</span><span>Trung tâm hỗ trợ SpotiSix</span><b>›</b></button>
+          <p class="account-notice" hidden role="status" aria-live="polite"></p>
         </section>
-        <p class="account-notice" id="account-notice" role="status" aria-live="polite"></p>
       </div>
     </div>
 
@@ -1394,6 +1403,7 @@
   <script src="cloudflare-upload-config.js" vite-ignore></script>
   <script src="js/recommendation.js" vite-ignore></script>
   <script src="js/shared-playback-sync.js" vite-ignore></script>
+  <script src="js/playlist-utils.js" vite-ignore></script>
   <script src="app.js" vite-ignore></script>
   <script src="lyrics.js" vite-ignore></script>
   <script type="module" src="nearby.js"></script>
