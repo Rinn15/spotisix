@@ -1,6 +1,8 @@
 /* SpotiSix — Listen Together UI (Sprint 5)
  * Uses the existing shared-listening.js room transport.
  */
+import { shouldCreateRoomInsteadOfJoining } from './js/listening-room-flow.mjs';
+
 (() => {
   'use strict';
 
@@ -65,6 +67,32 @@
     roomDialogFeedback.classList.remove('hidden');
     roomDialogLoginButton.classList.toggle('hidden', !requiresLogin);
     if (!roomDialog.open) window.showAppToast?.(message);
+  }
+
+  function openRoomView() {
+    window.closeRoomDialog?.();
+    if (typeof window.openListenTogether === 'function') {
+      window.openListenTogether();
+    } else {
+      window.showView?.('listen-together');
+    }
+  }
+
+  async function createRoomFromDialog(button, alreadyBusy = false) {
+    if (!alreadyBusy) setBusy(button, true, 'Đang tạo phòng…');
+    else button.textContent = 'Đang tạo phòng…';
+    try {
+      if (typeof window.createSharedListeningRoom !== 'function') {
+        throw new Error('Chức năng tạo phòng hiện không khả dụng.');
+      }
+      await window.createSharedListeningRoom();
+      notifyRoomDialog('Đã tạo phòng. Phát nhạc khi sẵn sàng và mời bạn bè cùng nghe.');
+      openRoomView();
+    } catch (error) {
+      notifyRoomDialog(error?.message || 'Không thể tạo phòng nghe chung.', true, error?.status === 401);
+    } finally {
+      setBusy(button, false);
+    }
   }
 
   roomDialogLoginButton.addEventListener('click', () => {
@@ -210,36 +238,30 @@
   window.copyRoomDialogLink = () => copyRoomDialogText(roomDialogLink.value, 'Đã sao chép link mời.');
 
   window.handleDialogCreateRoom = async function handleDialogCreateRoom() {
-    setBusy(roomDialogCreateButton, true, 'Đang tạo phòng…');
-    try {
-      if (typeof window.createSharedListeningRoom !== 'function') {
-        throw new Error('Chức năng tạo phòng hiện không khả dụng.');
-      }
-      await window.createSharedListeningRoom();
-      renderRoomDialog();
-      notifyRoomDialog('Đã tạo phòng. Sao chép mã hoặc link để mời bạn bè.');
-    } catch (error) {
-      notifyRoomDialog(error?.message || 'Không thể tạo phòng nghe chung.', true, error?.status === 401);
-    } finally {
-      setBusy(roomDialogCreateButton, false);
-    }
+    await createRoomFromDialog(roomDialogCreateButton);
   };
 
   window.handleDialogJoinRoom = async function handleDialogJoinRoom() {
     const code = roomDialogJoinInput.value.trim().toUpperCase();
-    if (!/^[A-Z0-9]{6}$/.test(code)) {
-      notifyRoomDialog('Mã phòng phải gồm đúng 6 ký tự chữ hoặc số.', true);
-      roomDialogJoinInput.focus();
+    const joinButton = roomDialogJoinInput.parentElement.querySelector('button');
+    if (shouldCreateRoomInsteadOfJoining(code)) {
+      setBusy(joinButton, true, 'Đang tạo phòng…');
+      notifyRoomDialog('Mã phòng trống hoặc không hợp lệ. Đang tạo phòng mới…');
+      await createRoomFromDialog(joinButton, true);
       return;
     }
-    const joinButton = roomDialogJoinInput.parentElement.querySelector('button');
     setBusy(joinButton, true, 'Đang tham gia…');
     try {
       await window.joinSharedListeningRoomByCode(code);
-      renderRoomDialog();
       notifyRoomDialog('Đã tham gia phòng nghe chung.');
+      openRoomView();
     } catch (error) {
-      notifyRoomDialog(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true, error?.status === 401);
+      if (shouldCreateRoomInsteadOfJoining(code, error)) {
+        notifyRoomDialog('Không tìm thấy mã phòng. Đang tạo phòng mới…');
+        await createRoomFromDialog(joinButton, true);
+      } else {
+        notifyRoomDialog(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true, error?.status === 401);
+      }
     } finally {
       setBusy(joinButton, false);
     }
@@ -323,9 +345,12 @@
   function renderTrack() {
     const track = window.getSharedAudioTrack?.();
     if (!track) {
-      trackTitle.textContent = 'Chưa có thông tin bài hát';
-      trackArtist.textContent = 'Đang chờ dữ liệu phát từ Host';
+      const isHost = window.getSharedListeningRoomState?.()?.role === 'host';
+      trackTitle.textContent = 'Chưa phát nhạc';
+      trackArtist.textContent = isHost ? 'Phát nhạc để bắt đầu chia sẻ' : 'Đang chờ Host phát nhạc';
       trackArt.textContent = '♫';
+      trackArt.style.backgroundImage = '';
+      trackArt.classList.remove('has-image');
       return;
     }
     trackTitle.textContent = track.title || 'Đang phát';
@@ -376,7 +401,7 @@ async function refreshRoom() {
         
         renderRoom({
             ...state,
-            members: databaseState.members,
+            members: databaseState.members || state.members,
             status: databaseState.status,
             memberCount: databaseState.member_count,
             maxMembers: databaseState.max_members
@@ -393,9 +418,9 @@ async function refreshRoom() {
 }
 
 
-  async function createRoom() {
-    const button = $('#lt-create-button');
-    setBusy(button, true, 'Đang tạo phòng…');
+  async function createRoom(button = $('#lt-create-button'), alreadyBusy = false) {
+    if (!alreadyBusy) setBusy(button, true, 'Đang tạo phòng…');
+    else button.textContent = 'Đang tạo phòng…';
     try {
       if (typeof window.createSharedListeningRoom !== 'function') {
         throw new Error('Thiếu hàm tạo phòng. Hãy cập nhật shared-listening.js theo hướng dẫn trong gói patch.');
@@ -403,20 +428,22 @@ async function refreshRoom() {
       const result = await window.createSharedListeningRoom();
       activeRoomCode = result.roomCode;
       await refreshRoom();
-      notify('Đã tạo phòng. Sao chép mã hoặc link để mời bạn bè.');
+      notify('Đã tạo phòng. Phát nhạc khi sẵn sàng và mời bạn bè cùng nghe.');
     } catch (error) {
       notify(error?.message || 'Không thể tạo phòng nghe chung.', true, error?.status === 401);
     } finally {
-      setBusy(button, false);
+      if (!alreadyBusy) setBusy(button, false);
     }
   }
 
   async function joinRoom() {
     const button = $('#lt-join-button');
     const code = codeInput.value.trim().toUpperCase();
-    if (!/^[A-Z0-9]{6}$/.test(code)) {
-      notify('Mã phòng phải gồm đúng 6 ký tự chữ hoặc số.', true);
-      codeInput.focus();
+    if (shouldCreateRoomInsteadOfJoining(code)) {
+      setBusy(button, true, 'Đang tạo phòng…');
+      notify('Mã phòng trống hoặc không hợp lệ. Đang tạo phòng mới…');
+      await createRoom(button, true);
+      setBusy(button, false);
       return;
     }
     setBusy(button, true, 'Đang tham gia…');
@@ -429,7 +456,12 @@ async function refreshRoom() {
       await refreshRoom();
       notify('Đã tham gia phòng nghe chung.');
     } catch (error) {
-      notify(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true, error?.status === 401);
+      if (shouldCreateRoomInsteadOfJoining(code, error)) {
+        notify('Không tìm thấy mã phòng. Đang tạo phòng mới…');
+        await createRoom(button, true);
+      } else {
+        notify(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true, error?.status === 401);
+      }
     } finally {
       setBusy(button, false);
     }
@@ -450,7 +482,7 @@ async function refreshRoom() {
     }
   }
 
-  $('#lt-create-button').addEventListener('click', createRoom);
+  $('#lt-create-button').addEventListener('click', () => createRoom());
   $('#lt-join-button').addEventListener('click', joinRoom);
   codeInput.addEventListener('input', () => {
     codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);

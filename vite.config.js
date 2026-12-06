@@ -9,6 +9,7 @@ const runtimeAssets = [
   'cloudflare-upload-config.js',
   'js/shared-playback-sync.js',
   'js/playlist-utils.js',
+  'js/player-startup.mjs',
   'js/listening-room-channel.mjs',
   'nearby.js',
   'shared-listening.js',

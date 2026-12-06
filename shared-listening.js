@@ -221,6 +221,7 @@ acceptInviteButton.addEventListener('click', () => {
   const invite = activeInvite;
   activeInvite = null;
   inviteDialog.close();
+  window.allowSharedPlaybackFromUserAction?.();
   void respondToInvite(invite, true);
   void joinRoom({
     roomId: invite.roomId,
@@ -328,6 +329,19 @@ window.requestSharedPlaybackControl = async function requestSharedPlaybackContro
 window.addEventListener('spotisix:playback-change', event => {
   if (roomRole === 'host' && roomChannel) {
     saveCurrentHostSnapshot(event.detail);
+    if (!hostAudioStream) {
+      const track = window.getSharedAudioTrack?.();
+      if (track?.audioSrc && track.audioElement?.src) {
+        hostAudioStream = getHostAudioStream();
+        if (hostAudioStream) {
+          for (const [key, entries] of Object.entries(roomChannel.presenceState())) {
+            if (key !== clientId && entries.some(entry => entry.role === 'guest')) {
+              void createHostPeerConnection(key);
+            }
+          }
+        }
+      }
+    }
     void sendRoomMessage('playback-change', { snapshot: event.detail });
   }
 });
@@ -348,7 +362,7 @@ function getLocalDisplayName() {
 
 function getSharedAudioTrackSnapshot() {
   const track = window.getSharedAudioTrack?.();
-  if (!track) throw new Error('Không thể lấy thông tin bài hát đang phát.');
+  if (!track) return null;
   return {
     trackId: track.id || `${track.title}::${track.artist}`,
     title: track.title,
@@ -368,11 +382,11 @@ function getSharedAudioTrackSnapshot() {
   };
 }
 
-function getHostAudioStream() {
+function getHostAudioStream({ silent = false } = {}) {
   const track = window.getSharedAudioTrack?.();
   const audio = track?.audioElement;
   if (!track?.audioSrc || !audio?.src) {
-    showAppToast('Để tạo phòng nghe chung, hãy phát một bài đã đăng lên thư viện SpotiSix trước khi mời bạn.');
+    if (!silent) showAppToast('Để chia sẻ âm thanh, hãy phát một bài đã đăng lên thư viện SpotiSix.');
     return null;
   }
   try {
@@ -382,18 +396,20 @@ function getHostAudioStream() {
       } else if (typeof audio.mozCaptureStream === 'function') {
         hostAudioStream = audio.mozCaptureStream();
       } else {
-        showAppToast('Trình duyệt này không hỗ trợ truyền âm thanh trực tiếp. Hãy thử Chrome hoặc Firefox.');
+        if (!silent) showAppToast('Trình duyệt này không hỗ trợ truyền âm thanh trực tiếp. Hãy thử Chrome hoặc Firefox.');
         return null;
       }
     }
     if (!hostAudioStream.getAudioTracks().some(track => track.readyState === 'live')) {
       hostAudioStream = null;
-      showAppToast('Không lấy được luồng âm thanh của tệp đang phát. Hãy phát lại tệp rồi thử lại.');
+      if (!silent) showAppToast('Không lấy được luồng âm thanh của tệp đang phát. Hãy phát lại tệp rồi thử lại.');
       return null;
     }
     return hostAudioStream;
   } catch (error) {
-    showAppToast(`Không thể chia sẻ âm thanh: ${error instanceof Error ? error.message : 'lỗi không xác định'}`);
+    if (!silent) {
+      showAppToast(`Không thể chia sẻ âm thanh: ${error instanceof Error ? error.message : 'lỗi không xác định'}`);
+    }
     return null;
   }
 }
@@ -424,8 +440,7 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
   if (typeof apiRequest !== 'function') {
     throw new Error('Dịch vụ phòng nghe chung chưa sẵn sàng. Hãy tải lại trang rồi thử lại.');
   }
-  if (role === 'host') hostAudioStream = getHostAudioStream();
-  if (role === 'host' && !hostAudioStream) throw new Error('Không có luồng âm thanh để chia sẻ.');
+  if (role === 'host') hostAudioStream = getHostAudioStream({ silent: true });
 
   await callRoomAPI('join_room', {
     p_room_code: requestedRoomId,
@@ -564,13 +579,19 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     } else {
       window.setSharedListeningRole?.('host');
       const snapshot = getSharedAudioTrackSnapshot();
-      saveCurrentHostSnapshot(snapshot);
-      await sendRoomMessage('room-state', { snapshot });
+      if (snapshot) {
+        saveCurrentHostSnapshot(snapshot);
+        await sendRoomMessage('room-state', { snapshot });
+      }
       hostStateTimer = window.setInterval(() => {
-        void sendRoomMessage('playback-state', { snapshot: getSharedAudioTrackSnapshot() });
+        const currentSnapshot = getSharedAudioTrackSnapshot();
+        if (currentSnapshot) {
+          void sendRoomMessage('playback-state', { snapshot: currentSnapshot });
+        }
       }, 1200);
       hostPersistenceTimer = window.setInterval(() => {
-        saveCurrentHostSnapshot(getSharedAudioTrackSnapshot());
+        const currentSnapshot = getSharedAudioTrackSnapshot();
+        if (currentSnapshot) saveCurrentHostSnapshot(currentSnapshot);
       }, 5000);
     }
     if (role === 'guest') {
@@ -580,7 +601,11 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     updateRoomBanner();
     await validateRoomDistances(channel);
     if (!roomRole) return; // Guest có thể đã bị từ chối vì vượt quá 600 km.
-    showAppToast(role === 'host' ? 'Đã tạo phòng nghe chung.' : `Đã tham gia nghe chung với ${hostName}.`);
+    showAppToast(role === 'host'
+      ? hostAudioStream
+        ? 'Đã tạo phòng nghe chung.'
+        : 'Đã tạo phòng nghe chung. Phát nhạc để bắt đầu chia sẻ âm thanh.'
+      : `Đã tham gia nghe chung với ${hostName}.`);
   } catch (error) {
     window.clearInterval(hostStateTimer);
     window.clearInterval(hostPersistenceTimer);
@@ -615,26 +640,46 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
 
 
 function getCurrentRoomLocation() {
-  return new Promise((resolve, reject) => {
+  return new Promise(resolve => {
     if (!navigator.geolocation) {
-      reject(new Error('Trình duyệt không hỗ trợ xác định vị trí; không thể kiểm tra giới hạn 600 km.'));
+      showAppToast('Trình duyệt không hỗ trợ vị trí; sẽ bỏ qua kiểm tra giới hạn khoảng cách.');
+      resolve(null);
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      position => resolve({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-      }),
-      error => {
-        const reason = error.code === 1
-          ? 'Bạn chưa cấp quyền vị trí.'
-          : error.code === 3
-            ? 'Lấy vị trí quá thời gian chờ.'
-            : 'Không thể xác định vị trí hiện tại.';
-        reject(new Error(`${reason} Cần cho phép vị trí để kiểm tra giới hạn 600 km.`));
-      },
-      { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 },
-    );
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      showAppToast('Vị trí mất quá nhiều thời gian; sẽ bỏ qua kiểm tra giới hạn khoảng cách.');
+      resolve(null);
+    }, 3000);
+    const finish = (location, message = '') => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      if (message) showAppToast(message);
+      resolve(location);
+    };
+    try {
+      navigator.geolocation.getCurrentPosition(
+        position => finish({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        }),
+        error => {
+          const reason = error.code === 1
+            ? 'Bạn chưa cấp quyền vị trí.'
+            : error.code === 3
+              ? 'Lấy vị trí quá thời gian chờ.'
+              : 'Không thể xác định vị trí hiện tại.';
+          finish(null, `${reason} Sẽ bỏ qua kiểm tra giới hạn khoảng cách.`);
+        },
+        { enableHighAccuracy: false, maximumAge: 60000, timeout: 3000 },
+      );
+    } catch (error) {
+      console.warn('Không thể yêu cầu vị trí cho phòng nghe chung.', error);
+      finish(null, 'Không thể xác định vị trí; sẽ bỏ qua kiểm tra giới hạn khoảng cách.');
+    }
   });
 }
 
@@ -889,11 +934,6 @@ window.createSharedListeningRoom = async function () {
         error.status = 401;
         throw error;
     }
-    if (!getHostAudioStream()) {
-        throw new Error("Hãy phát nhạc trước khi tạo phòng.");
-    }
-
-    
     const result = await callRoomAPI("create_room", {
         p_client_id: clientId,
     });
@@ -995,6 +1035,7 @@ window.joinSharedListeningRoomByCode =
     if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error("Mã phòng không hợp lệ.");
     if (roomChannel && roomRole)
       throw new Error("Bạn đang ở trong một phòng khác. Hãy rời phòng trước.");
+    window.allowSharedPlaybackFromUserAction?.();
     await joinRoom({
       roomId: code,
       role: "guest",
@@ -1009,11 +1050,8 @@ window.restoreSharedListeningRoom = function restoreSharedListeningRoom() {
   const saved = readSavedRoomSession();
   if (!saved || roomChannel) return Promise.resolve(false);
   roomRestorePromise = (async () => {
-    if (saved.role === 'host') {
-      const restored = await window.restoreSharedListeningPlayback?.(saved.snapshot);
-      if (!restored) {
-        throw new Error('Không khôi phục được bài hát của Host. Hãy chọn và phát lại một bài.');
-      }
+    if (saved.role === 'host' && !window.getSharedAudioTrack?.()) {
+      throw new Error('Không có bài hát khả dụng để khôi phục phòng Host.');
     }
     await joinRoom({
       roomId: saved.roomCode,

@@ -204,6 +204,13 @@ let librarySearchQuery = '';
 let seekingPointerId = null;
 let volumePointerId = null;
 const countPlaylistTracks = window.countAvailablePlaylistTracks;
+let hasUserInteractedWithPlayer = false;
+let suppressSharedPlaybackUntilUserAction = true;
+
+window.allowSharedPlaybackFromUserAction = function allowSharedPlaybackFromUserAction() {
+  hasUserInteractedWithPlayer = true;
+  suppressSharedPlaybackUntilUserAction = false;
+};
 
 // ─── Music library manifest ───────────────────────────────────────
 // Add tracks with a unique catalogTrackId in music/tracks.json; app.js does not need editing.
@@ -252,21 +259,39 @@ async function loadMusicManifest() {
 
 // ─── Init ─────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
+  const { prepareRandomStartupTrack } = await import('./js/player-startup.mjs');
   await loadMusicManifest();
   window.getSpotiSixSongs = () => songs;
   window.getSpotiSixCurrentIndex = () => state.currentSong;
   window.getSpotiSixCurrentElapsed = () => audioPlayer?.currentTime || state.elapsed || 0;
   if (window.SpotisixRecommendations) window.SpotisixRecommendations.init();
-  if (Array.isArray(songs) && songs.length > 0) {
-    const randomIdx = Math.floor(Math.random() * songs.length);
-    state.currentSong = randomIdx;
-    state.queuePosition = randomIdx;
-  }
+  const initializeRandomStartupTrack = (render = false) => {
+    if (hasUserInteractedWithPlayer) return false;
+    const song = prepareRandomStartupTrack(songs, state, audioPlayer);
+    clearInterval(timerInterval);
+
+    if (!song) {
+      return false;
+    }
+    if (render) {
+      updatePlayerUI();
+      window.dispatchEvent(new CustomEvent('spotisix:track-change', { detail: { ...song } }));
+      updateTrackHighlight();
+      buildUpNext();
+      syncPlayIcons();
+    }
+    return true;
+  };
+  initializeRandomStartupTrack();
   setGreeting();
   initializePlaylistFeatures();
   audioPlayer = document.getElementById('audio-player');
-  if (audioPlayer && songs[state.currentSong]?.audioSrc) {
-    audioPlayer.src = songs[state.currentSong].audioSrc;
+  if (audioPlayer) {
+    audioPlayer.preload = 'metadata';
+    if (songs[state.currentSong]?.audioSrc) {
+      audioPlayer.src = songs[state.currentSong].audioSrc;
+      audioPlayer.load();
+    }
   }
   audioPlayer.addEventListener('timeupdate', updateNativeAudioProgress);
   audioPlayer.addEventListener('loadedmetadata', updateNativeAudioDuration);
@@ -333,6 +358,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.getSharedAudioTrack = function getSharedAudioTrack() {
     const song = songs[state.currentSong];
     const track = sharedTrackMetadata || song;
+    if (!track) return null;
     return {
       ...track,
       id: track.trackId || track.id || `${track.title}::${track.artist}`,
@@ -387,17 +413,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         state.elapsed = Math.min(state.elapsed, audioPlayer.duration);
         audioPlayer.currentTime = state.elapsed;
       }
-      if (snapshot.isPlaying) {
-        try {
-          await audioPlayer.play();
-          state.isPlaying = true;
-        } catch (error) {
-          showAppToast(`Đã khôi phục phòng nhưng trình duyệt chặn tự phát. Nhấn Phát để tiếp tục: ${error.message}`);
-        }
-      }
-    } else if (snapshot.isPlaying) {
-      state.isPlaying = true;
-      startTimer();
     }
 
     state.progress = song.duration ? state.elapsed / song.duration : 0;
@@ -444,6 +459,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
   window.applySharedPlaybackSnapshot = function applySharedPlaybackSnapshot(snapshot, { allowSeek = false } = {}) {
+    if (suppressSharedPlaybackUntilUserAction) return;
     sharedTrackMetadata = {
       trackId: snapshot.trackId || null,
       title: snapshot.title,
@@ -547,14 +563,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       sharedFallbackStream = stream;
       return;
     }
+    const shouldAutoplay = !suppressSharedPlaybackUntilUserAction;
     sharedRemoteAudio = true;
     sharedAudioNeedsGesture = false;
-    sharedPlaybackDesired = true;
+    sharedPlaybackDesired = shouldAutoplay;
     window.clearTimeout(sharedAudioWatchdog);
     sharedAudioWatchdog = null;
     audioPlayer.pause();
     audioPlayer.removeAttribute('src');
     audioPlayer.srcObject = stream;
+    if (!shouldAutoplay) return;
     try {
       await audioPlayer.play();
       window.dispatchEvent(new CustomEvent('spotisix:shared-audio-ready'));
@@ -567,6 +585,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.resumeSharedAudio = async function resumeSharedAudio() {
     if (!sharedRemoteAudio || !audioPlayer) throw new Error('Bạn chưa tham gia phòng nghe chung.');
     try {
+      window.allowSharedPlaybackFromUserAction();
       sharedPlaybackDesired = true;
       sharedAudioNeedsGesture = false;
       await audioPlayer.play();
@@ -643,11 +662,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   buildUpNext();
-  initializeAuth();
+  const authInitialization = initializeAuth();
   initializeSpotify();
   initializeAccountFeatures();
   buildQueuePanel();
-  void restoreDeviceAudio().catch(error => {
+  const deviceAudioInitialization = restoreDeviceAudio().catch(error => {
     console.error('Could not restore locally saved audio files.', error);
     showAppToast(`Không thể khôi phục nhạc trên thiết bị: ${error.message}`);
   });
@@ -660,6 +679,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderLibraryAlbumsAndArtists();
   renderCommunityMoodOptions();
   initializeMoodFeatures();
+  await Promise.all([authInitialization, deviceAudioInitialization]);
+  initializeRandomStartupTrack(true);
+  if (window.getSpotiSixUserKey?.()) await window.restoreSharedListeningRoom?.();
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -4154,7 +4176,6 @@ async function initializeMongoAuth() {
       localStorage.setItem(mongoSessionStorageKey, JSON.stringify(payload.session));
       setAuthSession(payload.session);
       await loadCommunityTracksOnStartup();
-      await window.restoreSharedListeningRoom?.();
     } else {
       localStorage.removeItem(mongoSessionStorageKey);
       setAuthSession(null);
@@ -4604,6 +4625,7 @@ function playSong(idx) {
   if (sharedListeningRole === 'guest') {
     const song = songs[idx];
     if (!song) return;
+    window.allowSharedPlaybackFromUserAction();
     requestGuestPlaybackControl({
       action: 'play-track',
       trackId: song.id || `${song.title}::${song.artist}`,
@@ -4611,6 +4633,7 @@ function playSong(idx) {
     return;
   }
   if (!Number.isInteger(idx) || idx < 0 || idx >= songs.length) return;
+  window.allowSharedPlaybackFromUserAction();
   if (window.SpotisixRecommendations) {
     const previousSong = songs[state.currentSong];
     const previousElapsed = audioPlayer && Number.isFinite(audioPlayer.currentTime) ? audioPlayer.currentTime : state.elapsed;
@@ -4664,6 +4687,7 @@ function playPlaylist(idx) {
 // ─── Toggle Play/Pause ────────────────────────────────────────────
 function togglePlay(e) {
   if (e) e.stopPropagation();
+  window.allowSharedPlaybackFromUserAction();
   if (sharedListeningRole === 'guest') {
     if (sharedRemoteAudio && sharedPlaybackDesired && audioPlayer?.paused) {
       void window.resumeSharedAudio?.().catch(error => {
