@@ -110,6 +110,7 @@ export default {
       storedObject = true;
 
       const title = String(formData.get('title') || safeName.replace(/\.[^.]+$/, '')).trim();
+      const artist = String(formData.get('artist') || 'Không rõ nghệ sĩ').trim();
       const metadataResponse = await fetch(new URL('/music/tracks', env.AUTH_API_URL), {
         method: 'POST',
         headers: {
@@ -120,7 +121,7 @@ export default {
         body: JSON.stringify({
           uploaderId: userId,
           title,
-          artist: session.user.user_metadata?.display_name || session.user.email?.split('@')[0] || 'Người dùng SpotiSix',
+          artist,
           objectPath: objectKey,
           mimeType: file.type,
           sizeBytes: file.size,

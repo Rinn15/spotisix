@@ -6,8 +6,12 @@ import {
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
   MAX_USER_MUSIC_BYTES,
+  normalizeMusicArtist,
+  normalizeMusicMetadata,
   normalizeMusicMoodUpdate,
+  normalizeMusicTitle,
   normalizeMusicTrack,
+  resolvePublishedTrackMetadata,
 } from '../server/music-limits.mjs';
 
 test('auth API imports every music limit referenced by its routes', () => {
@@ -39,9 +43,52 @@ test('normalizes valid track metadata and constrains object ownership', () => {
   }, 'user-1');
 
   assert.equal(track.title, 'Test Track');
+  assert.equal(track.artist, 'Artist');
   assert.equal(track.sizeBytes, MAX_MUSIC_FILE_BYTES);
   assert.equal(track.mood, 'chill');
   assert.deepEqual(track.moods, ['chill', 'focus']);
+});
+
+test('normalizes upload titles and multi-artist credits without using uploader names', () => {
+  assert.equal(
+    normalizeMusicTitle('Andy_Morris_-_Song_(Piano_Cover).mp3'),
+    'Andy Morris - Song',
+  );
+  assert.equal(normalizeMusicTitle('Song_(Official_MV).mp3'), 'Song');
+  assert.equal(normalizeMusicTitle('y2mate-Song_(Karaoke_Version).mp3'), 'Song');
+  assert.equal(normalizeMusicArtist('Vũ., và, Low_G'), 'Vũ., Low G');
+  const uploadWithoutArtist = normalizeMusicTrack({
+    title: 'Unknown Artist Song',
+    objectPath: 'community-music/user-1/track.mp3',
+    mimeType: 'audio/mpeg',
+    sizeBytes: 100,
+    moods: ['chill'],
+  }, 'user-1');
+  assert.equal(uploadWithoutArtist.artist, 'Không rõ nghệ sĩ');
+  assert.deepEqual(resolvePublishedTrackMetadata({
+    title: 'Andy_Morris_-_Song_(Piano_Cover).mp3',
+    artist: 'Administrator',
+    uploaderName: 'Administrator',
+  }), {
+    title: 'Song',
+    artist: 'Andy Morris',
+  });
+  assert.deepEqual(resolvePublishedTrackMetadata({
+    title: 'Song.mp3',
+    artist: 'Account Name',
+    uploaderName: 'Account Name',
+  }), {
+    title: 'Song',
+    artist: 'Không rõ nghệ sĩ',
+  });
+  assert.deepEqual(normalizeMusicMetadata({
+    title: '  My_Song_(Karaoke) ',
+    artist: 'Artist A & Artist B',
+  }), {
+    title: 'My Song',
+    artist: 'Artist A, Artist B',
+  });
+  assert.throws(() => normalizeMusicMetadata({ title: 'Song', artist: '' }), /không hợp lệ/);
 });
 
 test('normalizes legacy single mood and rejects unsupported mood ids', () => {

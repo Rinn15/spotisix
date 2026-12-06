@@ -18,9 +18,33 @@ export const allowedMusicMimeTypes = new Set([
 
 const allowedMusicMoods = new Set(['chill', 'focus', 'energy', 'sad', 'romantic']);
 
+export function normalizeMusicTitle(value) {
+  return String(value || '')
+    .replace(/\.(mp3|m4a|wav|flac|ogg|aac)$/i, '')
+    .replace(/^(y2mate(\.\w+)?|savefrom|ytmp3)\s*[-_]\s*/i, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s*[\[(]\s*(?:piano\s+cover|cover|karaoke(?:\s+version)?|official(?:\s+(?:mv|music video|video|audio))?(?:\s+(?:hd|4k))?|(?:mv|m\/v|music video)|lyrics?(?:\s+video)?|audio|visualizer|hd|4k)\s*[\])]\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeMusicArtist(value) {
+  return String(value || '')
+    .replace(/_+/g, ' ')
+    .replace(/\s*,\s*(?:và|and|ft\.?|feat\.?|with|x)\s*,?\s*/gi, ', ')
+    .replace(/\s+(?:và|and|ft\.?|feat\.?|with|x)\s+/gi, ', ')
+    .replace(/\s*&\s*/g, ', ')
+    .replace(/\s*[,;/]\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .replace(/(?:,\s*){2,}/g, ', ')
+    .trim()
+    .replace(/^,|,$/g, '')
+    .trim();
+}
+
 export function normalizeMusicTrack(body, uploaderId) {
-  const title = String(body.title || '').trim();
-  const artist = String(body.artist || '').trim();
+  const title = normalizeMusicTitle(body.title);
+  const artist = normalizeMusicArtist(body.artist || 'Không rõ nghệ sĩ');
   const objectPath = String(body.objectPath || '');
   const mimeType = String(body.mimeType || '').toLowerCase();
   const sizeBytes = Number(body.sizeBytes);
@@ -61,6 +85,34 @@ export function normalizeMusicTrack(body, uploaderId) {
   };
 }
 
+export function normalizeMusicMetadata(body) {
+  const title = normalizeMusicTitle(body.title);
+  const artist = normalizeMusicArtist(body.artist);
+  if (!title || title.length > 120 || !artist || artist.length > 60) {
+    throw new Error('Tên bài hát hoặc nghệ sĩ không hợp lệ.');
+  }
+  return { title, artist };
+}
+
+export function resolvePublishedTrackMetadata({ title: sourceTitle, artist: sourceArtist, uploaderName }) {
+  let title = normalizeMusicTitle(sourceTitle);
+  let artist = normalizeMusicArtist(sourceArtist);
+  const uploader = normalizeMusicArtist(uploaderName);
+  const artistIsUploader = Boolean(uploader)
+    && normalizeSearchText(artist) === normalizeSearchText(uploader);
+  const artistIsGenericUploader = /^(administrator|người dùng spotisix)$/i.test(artist);
+  const artistIsUnknown = !artist || /^không rõ nghệ sĩ$/i.test(artist);
+  const credit = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+
+  if (credit && (artistIsUploader || artistIsGenericUploader || artistIsUnknown)) {
+    title = normalizeMusicTitle(credit[2]);
+    artist = normalizeMusicArtist(credit[1]);
+  } else if (artistIsUploader || artistIsGenericUploader || artistIsUnknown) {
+    artist = 'Không rõ nghệ sĩ';
+  }
+  return { title, artist };
+}
+
 export function normalizeMusicMoods(value) {
   const values = Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : [value];
   const moods = [];
@@ -92,4 +144,8 @@ function readLimit(name, fallback) {
     throw new Error(`${name} must be a positive safe integer.`);
   }
   return limit;
+}
+
+function normalizeSearchText(value) {
+  return String(value || '').trim().toLowerCase().slice(0, 256);
 }

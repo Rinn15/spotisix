@@ -96,16 +96,50 @@ function cleanTrackTitle(title) {
   return String(title || '')
     .replace(/\.(mp3|m4a|wav|flac|ogg|aac)$/i, '')
     .replace(/^(y2mate(\.\w+)?|savefrom|ytmp3)\s*[-_]\s*/i, '')
-    .replace(/[\(\[][^\)\]]*(official|lyric|mv|m\/v|audio|video|visualizer|karaoke|hd|4k)[^\)\]]*[\)\]]/gi, ' ')
+    .replace(/_+/g, ' ')
+    .replace(/\s*[\[(]\s*(?:piano\s+cover|cover|karaoke(?:\s+version)?|official(?:\s+(?:mv|music video|video|audio))?(?:\s+(?:hd|4k))?|(?:mv|m\/v|music video)|lyrics?(?:\s+video)?|audio|visualizer|hd|4k)\s*[\])]\s*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
-function splitArtists(artist) {
+
+function normalizeLyricsArtist(artist) {
   return String(artist || '')
-    .replace(/\s+(?:và|x|ft\.?|feat\.?|with)\s+/gi, ',')
+    .replace(/_+/g, ' ')
+    .replace(/\s*,\s*(?:và|and|ft\.?|feat\.?|with|x)\s*,?\s*/gi, ', ')
+    .replace(/\s+(?:và|and|ft\.?|feat\.?|with|x)\s+/gi, ', ')
+    .replace(/\s*&\s*/g, ', ')
+    .replace(/\s*[,;/]\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .replace(/(?:,\s*){2,}/g, ', ')
+    .trim()
+    .replace(/^,|,$/g, '')
+    .trim();
+}
+
+function splitArtists(artist) {
+  return normalizeLyricsArtist(artist)
     .split(/\s*[,&\/;]\s*/)
-    .map(name => name.replace(/\.+$/, '').trim())
+    .map(name => name.trim())
     .filter(name => name && !/^(và|x|ft|feat|with|and)$/i.test(name));
+}
+
+function resolveLyricsMetadata(title, artist, uploaderName = '') {
+  let cleanTitle = cleanTrackTitle(title);
+  let cleanArtist = normalizeLyricsArtist(artist);
+  const uploader = normalizeLyricsArtist(uploaderName);
+  const artistIsUploader = Boolean(uploader)
+    && normalizeLyricsText(cleanArtist) === normalizeLyricsText(uploader);
+  const artistIsGenericUploader = /^(administrator|người dùng spotisix)$/i.test(cleanArtist);
+  const artistIsUnknown = !cleanArtist || /^không rõ nghệ sĩ$/i.test(cleanArtist);
+  const credit = cleanTitle.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+
+  if (credit && (artistIsUploader || artistIsGenericUploader || artistIsUnknown)) {
+    cleanArtist = normalizeLyricsArtist(credit[1]);
+    cleanTitle = cleanTrackTitle(credit[2]);
+  } else if (artistIsUploader || artistIsGenericUploader || artistIsUnknown) {
+    cleanArtist = '';
+  }
+  return { title: cleanTitle, artist: cleanArtist };
 }
 
 async function fetchLrclib(path, attempts = 3) {
@@ -151,14 +185,15 @@ function scoreLyricsMatch(item, wantedTitle, wantedArtists, duration) {
 
 async function findOnlineLyrics(title, artist, duration, album = '') {
   const cleanTitle = cleanTrackTitle(title);
-  const artists = splitArtists(artist);
+  const cleanArtist = normalizeLyricsArtist(artist);
+  const artists = splitArtists(cleanArtist);
   const wantedTitle = normalizeLyricsText(cleanTitle);
   const wantedArtists = artists.map(normalizeLyricsText);
   let hadServerError = false;
   const track = status => { if (status !== 200 && status !== 404) hadServerError = true; };
 
   // 1) Khớp chính xác theo từng nghệ sĩ
-  for (const name of [artist, ...artists].filter(Boolean)) {
+  for (const name of [...new Set([cleanArtist, ...artists].filter(Boolean))]) {
     const params = new URLSearchParams({ track_name: cleanTitle, artist_name: name });
     if (album) params.set('album_name', album);
     if (duration > 0) params.set('duration', String(duration));
@@ -237,14 +272,19 @@ async function loadLyrics(title, artist, trackObj = null) {
   const effectiveTitle = title || track.title || '';
   const effectiveArtist = artist || track.artist || '';
   const lyricsLookup = track.lyricsLookup || {};
-  const lookupTitle = lyricsLookup.title || effectiveTitle;
-  const lookupArtist = lyricsLookup.artist || effectiveArtist;
+  const metadata = resolveLyricsMetadata(
+    lyricsLookup.title || effectiveTitle,
+    lyricsLookup.artist || effectiveArtist,
+    track.uploaderName || track.uploader_name || '',
+  );
+  const lookupTitle = metadata.title;
+  const lookupArtist = metadata.artist;
   const lookupAlbum = lyricsLookup.album || track.album || '';
   const lookupDuration = Number(lyricsLookup.duration) > 0
     ? Number(lyricsLookup.duration)
     : Number(track.duration) > 0 ? Number(track.duration)
       : (Number.isFinite(player.duration) ? player.duration : 0);
-  const key = `${effectiveTitle}|${effectiveArtist}|${lookupTitle}|${lookupArtist}|${track.audioSrc || ''}`;
+  const key = `${lookupTitle}|${lookupArtist}|${lookupAlbum}|${track.audioSrc || ''}`;
   if (lyricLookupKey === key && lyrics.length) {
     if (expLyricsLinesContainer && (!expLyricsLinesContainer.children.length || expLyricsLinesContainer.querySelector('.exp-lyrics-loading'))) {
       renderLyricsList();
@@ -256,7 +296,7 @@ async function loadLyrics(title, artist, trackObj = null) {
   const requestId = ++lyricsRequestId;
   lyrics = [];
   activeLyricIndex = -1;
-  lyricsTrackLabel.textContent = `${effectiveTitle} · ${effectiveArtist}`;
+  lyricsTrackLabel.textContent = `${lookupTitle || effectiveTitle} · ${lookupArtist || 'Không rõ nghệ sĩ'}`;
   lyricsLinesContainer.replaceChildren();
   lyricsLinesContainer.classList.remove('has-synced-lines');
   lyricsStatus.textContent = 'Đang tìm lời bài hát…';
@@ -299,7 +339,7 @@ async function loadLyrics(title, artist, trackObj = null) {
 
     lyricsStatus.textContent = hadServerError
       ? 'Máy chủ LRCLIB đang bận, hãy thử mở lại sau ít phút.'
-      : `Không tìm thấy lời cho “${cleanTrackTitle(effectiveTitle)}” – ${effectiveArtist} trên LRCLIB. Hãy kiểm tra lại title/artist.`;
+      : `Không tìm thấy lời cho “${lookupTitle}”${lookupArtist ? ` – ${lookupArtist}` : ''} trên LRCLIB. Hãy kiểm tra lại title/artist.`;
     if (expLyricsLinesContainer) {
       expLyricsLinesContainer.innerHTML = `<p class="exp-lyrics-loading">${hadServerError ? 'Máy chủ LRCLIB đang bận, thử lại sau ít phút.' : 'Chưa có lời cho bài hát này.'}</p>`;
     }
