@@ -3784,6 +3784,7 @@ function resolveMissingTrackDuration(songIndex) {
 
 function addPublishedTrackToPlayer(track) {
   const resolvedMetadata = resolveUploadedTrackMetadata(track);
+  const displayOverride = getTrackDisplayOverride(resolvedMetadata.title);
   const existingIndex = publishedTrackIndexes.get(track.id);
   if (existingIndex !== undefined) {
     const existingSong = songs[existingIndex];
@@ -3793,13 +3794,13 @@ function addPublishedTrackToPlayer(track) {
       }
       existingSong.title = resolvedMetadata.title;
       existingSong.artist = resolvedMetadata.artist;
+      existingSong.img = displayOverride?.img || existingSong.img;
       existingSong.uploaderName = track.uploader_name || existingSong.uploaderName || null;
       existingSong.uploaderId = track.uploader_id || existingSong.uploaderId || null;
     }
     return existingIndex;
   }
   const covers = ['quan-son-tu.jpg', 'album_lofi.jpg', 'album_aurora.jpg', 'album_jazz.jpg', 'album_nova.jpg'];
-  const displayOverride = getTrackDisplayOverride(resolvedMetadata.title);
   const coverImg = displayOverride?.img || covers[songs.length % covers.length];
   const audioUrl = track.public_url || resolvePublishedTrackAudioUrl(track);
   const durationSeconds = Number(track.duration_seconds ?? track.duration ?? 0);
@@ -5618,6 +5619,25 @@ const vuTrackLyricsLookups = new Map([
   }],
 ]);
 
+const trackArtworkOverrides = new Map([
+  ['khi em lon', './music/khi-em-lon.png'],
+  ['giac mo', './music/tung-song-cover.png'],
+  ['dat trai tim len ban', './music/tung-song-cover.png'],
+  ['du bao thoi tiet hom nay mua', './music/du-bao-thoi-tiet-hom-nay-mua.png'],
+  ['river flows in you', './music/river-flows-in-you.png'],
+  ['cau tra loi', './music/cau-tra-loi.png'],
+  ['vet mua', './music/vet-mua.png'],
+  ['haru haru', './music/haru-haru.png'],
+  ['thang dien', './music/thang-dien.png'],
+  ['golden hour', './music/golden-hour.png'],
+  ['buoc ra di xa', './music/shared-tracks-artwork.png'],
+  ['buoc za di xa', './music/shared-tracks-artwork.png'],
+  ['tim anh ghen', './music/shared-tracks-artwork.png'],
+  ['mua cu roi', './music/shared-tracks-artwork.png'],
+  ['loi song', './music/shared-tracks-artwork.png'],
+  ['lau dai', './music/shared-tracks-artwork.png'],
+]);
+
 function normalizeSpotifyTrack(track) {
   const images = track.album?.images || [];
   const override = getTrackDisplayOverride(track.name);
@@ -5634,7 +5654,15 @@ function normalizeSpotifyTrack(track) {
 }
 
 function getTrackDisplayOverride(title) {
-  const normalizedTitle = String(title || '')
+  let artworkTitle = String(title || '').trim();
+  const artworkSuffix = /\s*(?:(?:\((?:piano\s+(?:version|cover)|cover|karaoke(?:\s+version)?|official(?:\s+(?:mv|music video|video|audio))?|mp3\.pm)\))|\(\d+\)|piano\s+version|mp3\.pm)\s*$/i;
+  let previousTitle;
+  do {
+    previousTitle = artworkTitle;
+    artworkTitle = artworkTitle.replace(artworkSuffix, '').trim();
+  } while (artworkTitle !== previousTitle);
+
+  const normalizedTitle = artworkTitle
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/gi, 'd')
@@ -5642,7 +5670,10 @@ function getTrackDisplayOverride(title) {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
   const lyricsLookup = vuTrackLyricsLookups.get(normalizedTitle);
-  if (!lyricsLookup) return null;
+  if (!lyricsLookup) {
+    const img = trackArtworkOverrides.get(normalizedTitle);
+    return img ? { img } : null;
+  }
   return {
     artist: 'Vũ.',
     img: './music/vu-bao-tang-cua-nuoi-tiec.jpeg',
