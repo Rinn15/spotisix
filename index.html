@@ -244,6 +244,22 @@
       </div>
     </form>
   </dialog>
+  <dialog class="playlist-dialog" id="track-metadata-dialog" aria-labelledby="track-metadata-dialog-title">
+    <form id="track-metadata-form" onsubmit="saveTrackMetadata(event)">
+      <button class="dialog-close" type="button" onclick="closeTrackMetadataDialog()" aria-label="Đóng">×</button>
+      <span class="eyebrow">SPOTISIX · THÔNG TIN BÀI HÁT</span>
+      <h2 id="track-metadata-dialog-title">Sửa tên và nghệ sĩ</h2>
+      <label for="track-metadata-title-input">Tên bài hát</label>
+      <input id="track-metadata-title-input" name="title" maxlength="120" required />
+      <label for="track-metadata-artist-input">Nghệ sĩ biểu diễn</label>
+      <input id="track-metadata-artist-input" name="artist" maxlength="60" required />
+      <p id="track-metadata-status" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button type="button" class="dialog-cancel" onclick="closeTrackMetadataDialog()">Hủy</button>
+        <button type="submit" class="dialog-submit">Lưu thông tin</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="playlist-dialog" id="mood-add-track-dialog" aria-labelledby="mood-add-track-title">
     <form id="mood-add-track-form" onsubmit="addSelectedTrackToMood(event)">
       <button class="dialog-close" type="button" onclick="closeAddTrackToMoodDialog()" aria-label="Đóng">×</button>

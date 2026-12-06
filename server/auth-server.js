@@ -10,8 +10,10 @@ import {
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
   MAX_USER_MUSIC_BYTES,
+  normalizeMusicMetadata,
   normalizeMusicMoodUpdate,
   normalizeMusicTrack,
+  resolvePublishedTrackMetadata,
 } from './music-limits.mjs';
 const port = Number(process.env.PORT) || 3000;
 const databaseName = process.env.MONGODB_DATABASE || 'spotisix';
@@ -214,6 +216,7 @@ const server = createServer(async (request, response) => {
           projection: {
             _id: 1,
             uploader_id: 1,
+            uploader_name: 1,
             title: 1,
             artist: 1,
             album: 1,
@@ -229,6 +232,13 @@ const server = createServer(async (request, response) => {
         })
         .sort({ created_at: -1 })
         .toArray();
+      const uploaderIds = [...new Set(tracks.map(track => String(track.uploader_id || '')).filter(Boolean))];
+      const uploaderUsers = uploaderIds.length
+        ? await users.find({ _id: { $in: uploaderIds } }, {
+          projection: { displayName: 1 },
+        }).toArray()
+        : [];
+      const uploaderNames = new Map(uploaderUsers.map(user => [String(user._id), user.displayName]));
       const overrides = tracks.length
         ? await trackMoodOverrides.find({
           _id: { $in: tracks.map(track => `published:${track._id}`) },
@@ -239,7 +249,56 @@ const server = createServer(async (request, response) => {
         tracks: tracks.map(track => toPublicTrack(
           track,
           overridesById.get(`published:${track._id}`),
+          uploaderNames.get(String(track.uploader_id)),
         )),
+      });
+      return;
+    }
+
+    const metadataUpdatePath = pathname.match(/^\/music\/tracks\/([^/]+)$/i);
+    if (metadataUpdatePath && request.method === 'PATCH') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Đăng nhập để sửa thông tin bài hát.' });
+        return;
+      }
+
+      const reference = resolveMoodTrackReference(metadataUpdatePath[1], catalogTrackIds);
+      if (!reference || reference.type !== 'published') {
+        sendJson(response, 404, { error: 'Không tìm thấy bài hát đã đăng.' });
+        return;
+      }
+
+      let metadata;
+      try {
+        metadata = normalizeMusicMetadata(await readJson(request));
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return;
+      }
+
+      const result = await publishedTracks.updateOne(
+        { _id: reference.id, uploader_id: session.user.id, status: 'published' },
+        {
+          $set: {
+            ...metadata,
+            search_text: normalizeSearchText(`${metadata.title} ${metadata.artist}`),
+            metadata_updated_at: new Date(),
+          },
+        },
+      );
+      if (!result.matchedCount) {
+        sendJson(response, 404, { error: 'Không tìm thấy bài hát của tài khoản này.' });
+        return;
+      }
+
+      const track = await publishedTracks.findOne({ _id: reference.id, status: 'published' });
+      if (!track) {
+        sendJson(response, 404, { error: 'Bài hát không còn trong thư viện.' });
+        return;
+      }
+      sendJson(response, 200, {
+        track: toPublicTrack(track, null, session.user.user_metadata?.display_name),
       });
       return;
     }
@@ -374,6 +433,7 @@ const server = createServer(async (request, response) => {
       const track = {
         _id: randomUUID(),
         uploader_id: uploaderId,
+        uploader_name: session.user.user_metadata?.display_name || session.user.email?.split('@')[0] || 'Người dùng SpotiSix',
         title: trackData.title,
         artist: trackData.artist,
         album: 'Thư viện SpotiSix',
@@ -621,12 +681,20 @@ async function reserveDailyUpload(userId) {
   return result.modifiedCount === 1;
 }
 
-function toPublicTrack(track, moodOverride = null) {
+function toPublicTrack(track, moodOverride = null, uploaderName = null) {
+  const resolvedUploaderName = track.uploader_name || uploaderName || null;
+  const { title, artist } = resolvePublishedTrackMetadata({
+    title: track.title,
+    artist: track.artist,
+    uploaderName: resolvedUploaderName,
+  });
+
   const publicTrack = {
     id: track._id,
     uploader_id: track.uploader_id,
-    title: track.title,
-    artist: track.artist,
+    uploader_name: resolvedUploaderName,
+    title,
+    artist,
     album: track.album,
     object_path: track.object_path,
     mime_type: track.mime_type,

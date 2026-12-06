@@ -317,6 +317,7 @@ function getSharedAudioTrackSnapshot() {
     trackId: track.id || `${track.title}::${track.artist}`,
     title: track.title,
     artist: track.artist,
+    uploaderName: track.uploaderName || track.uploader_name || null,
     album: track.album,
     lyricsLookup: track.lyricsLookup || null,
     img: track.img,
