@@ -68,7 +68,7 @@ export class SharedRoomRealtime {
     );
   }
 
-  publish(roomCode, clientId, event, payload) {
+  publish(roomCode, clientId, event, payload, serverNow = Date.now()) {
     if (!ALLOWED_ROOM_EVENTS.has(event)) {
       throw new ListeningRoomError(400, 'Loại sự kiện phòng không hợp lệ.');
     }
@@ -79,20 +79,40 @@ export class SharedRoomRealtime {
 
     const room = this.#getRoom(roomCode);
     const normalizedPayload = { ...payload };
-    if (PLAYBACK_EVENTS.has(event) && normalizedPayload.snapshot && room.latestPlaybackState) {
-      const incomingTimestamp = getPlaybackTimestamp(normalizedPayload.snapshot);
-      const latestTimestamp = getPlaybackTimestamp(room.latestPlaybackState.snapshot);
-      if (incomingTimestamp !== null && latestTimestamp !== null &&
-          incomingTimestamp < latestTimestamp) return 'ok';
+    normalizedPayload.serverNow = serverNow;
+    if (PLAYBACK_EVENTS.has(event) && normalizedPayload.snapshot) {
+      const incomingSnapshot = normalizedPayload.snapshot;
+      const latestSnapshot = room.latestPlaybackState?.snapshot;
+      const incomingAnchorTime = incomingSnapshot.anchorServerTime;
+      const latestAnchorTime = latestSnapshot?.anchorServerTime;
+      if (Number.isFinite(incomingAnchorTime) && Number.isFinite(latestAnchorTime) &&
+          incomingAnchorTime < latestAnchorTime) return 'ok';
+
+      room.nextPlaybackRevision = Math.max(
+        room.nextPlaybackRevision + 1,
+        serverNow * 1000 + 1,
+      );
+      const revision = room.nextPlaybackRevision;
+      const anchorPosition = Number.isFinite(incomingSnapshot.anchorPosition)
+        ? Math.max(0, incomingSnapshot.anchorPosition)
+        : Math.max(0, Number(incomingSnapshot.currentTime) || 0);
+      normalizedPayload.snapshot = {
+        ...incomingSnapshot,
+        anchorPosition,
+        anchorServerTime: Number.isFinite(incomingAnchorTime) ? incomingAnchorTime : serverNow,
+        serverNow,
+        revision,
+      };
     }
     if (event === 'signal' || event === 'control-request') normalizedPayload.fromId = clientId;
     if (event === 'clock-ping') normalizedPayload.clientId = clientId;
-    room.nextEventId = Math.max(Date.now(), room.nextEventId + 1);
+    room.nextEventId = Math.max(serverNow, room.nextEventId + 1);
     room.events.push({
       id: room.nextEventId,
       clientId,
       event,
       payload: normalizedPayload,
+      serverNow,
       createdAt: Date.now(),
     });
     if (PLAYBACK_EVENTS.has(event) && normalizedPayload.snapshot) {
@@ -110,19 +130,26 @@ export class SharedRoomRealtime {
     this.#prune(roomCode, room);
     const cursor = Number.isSafeInteger(after) && after >= 0 ? after : room.nextEventId;
     return {
+      serverNow: Date.now(),
       presence: this.getPresence(roomCode),
       cursor: room.nextEventId,
       roomState: room.latestPlaybackState || null,
       events: room.events
         .filter(event => event.id > cursor && event.clientId !== clientId)
-        .map(({ event, payload, id }) => ({ id, event, payload })),
+        .map(({ event, payload, id, serverNow }) => ({ id, event, payload, serverNow })),
     };
   }
 
   #getRoom(roomCode) {
     let room = this.#rooms.get(roomCode);
     if (!room) {
-      room = { presence: new Map(), events: [], nextEventId: 0, latestPlaybackState: null };
+      room = {
+        presence: new Map(),
+        events: [],
+        nextEventId: 0,
+        nextPlaybackRevision: 0,
+        latestPlaybackState: null,
+      };
       this.#rooms.set(roomCode, room);
     }
     return room;
@@ -171,6 +198,7 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
       member_count: 1,
       max_members: 6,
       invite_url: `https://rinn15.github.io/spotisix/?room=${room._id}`,
+      serverNow: createdAt.getTime(),
     };
   }
 
@@ -217,7 +245,7 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
           },
         },
       );
-      return { success: true, room_code: normalizedCode, status: room.status };
+      return { success: true, room_code: normalizedCode, status: room.status, serverNow: timestamp.getTime() };
     }
 
     const result = await rooms.updateOne(
@@ -239,7 +267,7 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
       }
       const currentMember = currentRoom.members?.find(member => member.client_id === clientId);
       if (currentMember?.user_id === user.id) {
-        return { success: true, room_code: normalizedCode, status: currentRoom.status };
+        return { success: true, room_code: normalizedCode, status: currentRoom.status, serverNow: timestamp.getTime() };
       }
       if (currentMember) {
         throw new ListeningRoomError(403, 'Thành viên phòng không thuộc tài khoản đang đăng nhập.');
@@ -249,7 +277,7 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
         currentRoom.members?.length >= 6 ? 'Phòng đã đủ 6 người.' : 'Không thể tham gia phòng lúc này.',
       );
     }
-    return { success: true, room_code: normalizedCode, status: room.status };
+    return { success: true, room_code: normalizedCode, status: room.status, serverNow: timestamp.getTime() };
   }
 
   async function leaveRoom(user, { roomCode, clientId }) {
@@ -273,11 +301,12 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
       );
       realtime.removePresence(normalizedCode, clientId);
     }
-    return { success: true };
+    return { success: true, serverNow: now().getTime() };
   }
 
   async function updatePresence(user, roomCode, clientId, presence) {
-    const room = await requireRoomMember(rooms, user, roomCode, clientId, now());
+    const serverTime = now();
+    const room = await requireRoomMember(rooms, user, roomCode, clientId, serverTime);
     const role = room.members.find(member => member.client_id === clientId)?.role;
     if (presence?.role !== role) {
       throw new ListeningRoomError(403, 'Vai trò thành viên không khớp với phòng.');
@@ -288,30 +317,33 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
     realtime.setPresence(room._id, clientId, presence);
     await rooms.updateOne(
       { _id: room._id, 'members.client_id': clientId, 'members.user_id': user.id },
-      { $set: { 'members.$.last_seen_at': now() } },
+      { $set: { 'members.$.last_seen_at': serverTime } },
     );
-    return { success: true };
+    return { success: true, serverNow: serverTime.getTime() };
   }
 
   async function publishEvent(user, roomCode, clientId, event, payload) {
-    const room = await requireRoomMember(rooms, user, roomCode, clientId, now());
+    const serverTime = now();
+    const room = await requireRoomMember(rooms, user, roomCode, clientId, serverTime);
     const member = room.members.find(item => item.client_id === clientId);
     if (PLAYBACK_EVENTS.has(event) && member?.role !== 'host') {
       throw new ListeningRoomError(403, 'Chỉ Host mới có thể cập nhật trạng thái phát nhạc.');
     }
-    realtime.publish(room._id, clientId, event, payload);
-    return { success: true };
+    realtime.publish(room._id, clientId, event, payload, serverTime.getTime());
+    return { success: true, serverNow: serverTime.getTime() };
   }
 
   async function pollRoom(user, roomCode, clientId, after) {
-    const room = await requireRoomMember(rooms, user, roomCode, clientId, now());
-    return realtime.poll(room._id, clientId, after);
+    const serverTime = now();
+    const room = await requireRoomMember(rooms, user, roomCode, clientId, serverTime);
+    return { ...realtime.poll(room._id, clientId, after), serverNow: serverTime.getTime() };
   }
 
   async function getRoomState(user, roomCode) {
     assertAuthenticatedUser(user);
     const normalizedCode = normalizeRoomCode(roomCode);
-    const room = await rooms.findOne({ _id: normalizedCode, expires_at: { $gt: now() } });
+    const serverTime = now();
+    const room = await rooms.findOne({ _id: normalizedCode, expires_at: { $gt: serverTime } });
     if (!room) throw new ListeningRoomError(404, 'Không tìm thấy phòng hoặc phòng đã hết hạn.');
     return {
       success: true,
@@ -319,6 +351,7 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
       status: room.status,
       member_count: room.members?.length || 0,
       max_members: 6,
+      serverNow: serverTime.getTime(),
     };
   }
 
@@ -396,9 +429,4 @@ function normalizeLocation(location) {
   if (!location || !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)
     || Math.abs(location.latitude) > 90 || Math.abs(location.longitude) > 180) return null;
   return { latitude: location.latitude, longitude: location.longitude };
-}
-
-function getPlaybackTimestamp(snapshot) {
-  if (Number.isFinite(snapshot?.serverTimestamp)) return snapshot.serverTimestamp;
-  return Number.isFinite(snapshot?.timestamp) ? snapshot.timestamp : null;
 }

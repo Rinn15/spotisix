@@ -28,6 +28,7 @@ import { shouldCreateRoomInsteadOfJoining } from './js/listening-room-flow.mjs';
   const trackTitle = $('#lt-track-title');
   const trackArtist = $('#lt-track-artist');
   const trackArt = $('#lt-track-art');
+  const syncStatus = $('#lt-sync-status');
   const roleLabel = $('#lt-role-label');
   const copyCodeButton = $('#lt-copy-code');
   const copyLinkButton = $('#lt-copy-link');
@@ -516,6 +517,29 @@ async function refreshRoom() {
   window.addEventListener('spotisix:playback-change', renderRoomDialogTrack);
   window.addEventListener('spotisix:shared-playback-updated', renderRoomDialogTrack);
   window.addEventListener('spotisix:track-change', renderRoomDialogTrack);
+  window.addEventListener('spotisix:shared-sync-diagnostics', event => {
+    const detail = event.detail || {};
+    const drift = Number(detail.driftSeconds);
+    const offset = Number(detail.offsetMs);
+    const signedSeconds = value => `${value >= 0 ? '+' : ''}${value.toFixed(2)}s`;
+    const driftLabel = Number.isFinite(drift) ? ` · Độ lệch ${signedSeconds(drift)}` : '';
+    const offsetLabel = Number.isFinite(offset) ? ` · Đồng hồ máy chủ ${signedSeconds(offset / 1000)}` : '';
+    const copy = {
+      syncing: 'Đang đồng bộ đồng hồ máy chủ…',
+      'clock-synced': detail.role === 'host'
+        ? `Host · Đã đồng bộ đồng hồ${offsetLabel}`
+        : `Đồng hồ máy chủ đã đồng bộ${offsetLabel}`,
+      buffering: 'Đang tải đệm âm thanh…',
+      gesture: 'Chạm “Bấm để đồng bộ âm thanh” để cho phép phát',
+      'catching-up': `Đang bắt kịp nhịp${driftLabel}`,
+      seeking: `Đang bắt kịp nhịp${driftLabel}`,
+      synced: `Độ lệch: ${Number.isFinite(drift) ? signedSeconds(drift) : '0.00s'} · Đã đồng bộ`,
+      paused: 'Host đang tạm dừng',
+      stream: 'Đang nhận luồng âm thanh từ Host',
+    };
+    syncStatus.textContent = copy[detail.state] || 'Đang chờ dữ liệu đồng bộ…';
+    syncStatus.dataset.state = detail.state || 'syncing';
+  });
   window.addEventListener('spotisix:shared-audio-blocked', (event) => {
     const reason = event.detail?.message;
     audioNeedsGesture = true;
