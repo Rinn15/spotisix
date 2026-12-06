@@ -13,6 +13,12 @@
   const roomPanel = $('#lt-room-panel');
   const codeInput = $('#lt-room-code');
   const status = $('#lt-status');
+  const loginAction = document.createElement('button');
+  loginAction.type = 'button';
+  loginAction.className = 'lt-button lt-button-secondary hidden';
+  loginAction.textContent = 'Đăng nhập SpotiSiX';
+  status.after(loginAction);
+  loginAction.addEventListener('click', () => window.openSpotiSixSignIn?.());
   const memberList = $('#lt-member-list');
   const countLabel = $('#lt-member-count');
   const roomCodeLabel = $('#lt-room-code-label');
@@ -40,23 +46,31 @@
   const roomDialogTrackImage = document.getElementById('room-dialog-track-img');
   const roomDialogTrackStatus = document.getElementById('room-dialog-track-status');
   const roomDialogFeedback = document.getElementById('room-dialog-feedback');
+  const roomDialogLoginButton = document.getElementById('room-dialog-login-button');
 
   let activeRoomCode = '';
   let lastMembers = [];
 
-  function notify(message, isError = false) {
+  function notify(message, isError = false, requiresLogin = false) {
     status.textContent = message;
     status.classList.toggle('is-error', isError);
     status.classList.remove('hidden');
+    loginAction.classList.toggle('hidden', !requiresLogin);
   }
 
-  function notifyRoomDialog(message, isError = false) {
+  function notifyRoomDialog(message, isError = false, requiresLogin = false) {
     notify(message, isError);
     roomDialogFeedback.textContent = message;
     roomDialogFeedback.classList.toggle('is-error', isError);
     roomDialogFeedback.classList.remove('hidden');
+    roomDialogLoginButton.classList.toggle('hidden', !requiresLogin);
     if (!roomDialog.open) window.showAppToast?.(message);
   }
+
+  roomDialogLoginButton.addEventListener('click', () => {
+    window.closeRoomDialog();
+    window.openSpotiSixSignIn?.();
+  });
 
   async function enableSharedAudio() {
     try {
@@ -173,6 +187,7 @@
   window.openRoomDialog = function openRoomDialog() {
     renderRoomDialog();
     roomDialogFeedback.classList.add('hidden');
+    roomDialogLoginButton.classList.add('hidden');
     if (!roomDialog.open) roomDialog.showModal();
   };
 
@@ -204,7 +219,7 @@
       renderRoomDialog();
       notifyRoomDialog('Đã tạo phòng. Sao chép mã hoặc link để mời bạn bè.');
     } catch (error) {
-      notifyRoomDialog(error?.message || 'Không thể tạo phòng nghe chung.', true);
+      notifyRoomDialog(error?.message || 'Không thể tạo phòng nghe chung.', true, error?.status === 401);
     } finally {
       setBusy(roomDialogCreateButton, false);
     }
@@ -224,7 +239,7 @@
       renderRoomDialog();
       notifyRoomDialog('Đã tham gia phòng nghe chung.');
     } catch (error) {
-      notifyRoomDialog(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true);
+      notifyRoomDialog(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true, error?.status === 401);
     } finally {
       setBusy(joinButton, false);
     }
@@ -390,7 +405,7 @@ async function refreshRoom() {
       await refreshRoom();
       notify('Đã tạo phòng. Sao chép mã hoặc link để mời bạn bè.');
     } catch (error) {
-      notify(error?.message || 'Không thể tạo phòng nghe chung.', true);
+      notify(error?.message || 'Không thể tạo phòng nghe chung.', true, error?.status === 401);
     } finally {
       setBusy(button, false);
     }
@@ -414,7 +429,7 @@ async function refreshRoom() {
       await refreshRoom();
       notify('Đã tham gia phòng nghe chung.');
     } catch (error) {
-      notify(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true);
+      notify(error?.message || 'Không thể tham gia phòng. Kiểm tra mã và kết nối.', true, error?.status === 401);
     } finally {
       setBusy(button, false);
     }

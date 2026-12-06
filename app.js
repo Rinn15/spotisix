@@ -3964,6 +3964,9 @@ function getMongoSession() {
 }
 
 async function mongoAuthRequest(path, options = {}) {
+  if (!mongoAuthConfig?.endpoint) {
+    throw new Error('Dịch vụ xác thực SpotiSiX chưa được cấu hình.');
+  }
   const headers = new Headers(options.headers || {});
   headers.set('Content-Type', 'application/json');
   const token = getMongoSessionToken();
@@ -3974,10 +3977,14 @@ async function mongoAuthRequest(path, options = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.error || 'Không thể kết nối dịch vụ xác thực.');
+    const error = new Error(payload.error || 'Không thể kết nối dịch vụ xác thực.');
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
+
+window.spotiSixApiRequest = mongoAuthRequest;
 
 async function initializeMongoAuth() {
   const setupNote = document.getElementById('auth-setup-note');
@@ -4100,6 +4107,12 @@ function ensureAuthScreenVisible() {
   const authScreen = document.getElementById('auth-screen');
   if (authScreen) authScreen.classList.remove('hidden');
 }
+
+window.openSpotiSixSignIn = function openSpotiSixSignIn() {
+  setAuthMode('signin');
+  ensureAuthScreenVisible();
+  document.getElementById('auth-email')?.focus();
+};
 
 function setAuthMode(mode) {
   if (!['signin', 'signup'].includes(mode)) return;

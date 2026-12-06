@@ -6,6 +6,11 @@ import { hashPassword, verifyPassword } from './passwords.mjs';
 import { buildPublishedTrackFilter } from './music-tracks.mjs';
 import { applyMoodOverride, resolveMoodTrackReference, updateTrackMoodOverride } from './music-moods.mjs';
 import {
+  createListeningRoomService,
+  ListeningRoomError,
+  SharedRoomRealtime,
+} from './shared-listening-rooms.mjs';
+import {
   MAX_GLOBAL_MUSIC_BYTES,
   MAX_DAILY_MUSIC_UPLOADS,
   MAX_MUSIC_FILE_BYTES,
@@ -39,6 +44,14 @@ const publishedTracks = database.collection('published_tracks');
 const trackMoodOverrides = database.collection('track_mood_overrides');
 const musicUsage = database.collection('music_usage');
 const musicUploadAttempts = database.collection('music_upload_attempts');
+const sharedListeningRooms = database.collection('shared_listening_rooms');
+const sharedRoomRealtime = new SharedRoomRealtime();
+const listeningRoomService = createListeningRoomService({
+  rooms: sharedListeningRooms,
+  realtime: sharedRoomRealtime,
+});
+const sharedRoomRealtimeSweep = setInterval(() => sharedRoomRealtime.pruneExpired(), 60_000);
+sharedRoomRealtimeSweep.unref();
 const musicUploadSecret = process.env.MUSIC_UPLOAD_SECRET || '';
 const musicManifest = JSON.parse(await readFile(new URL('../music/tracks.json', import.meta.url), 'utf8'));
 if (!Array.isArray(musicManifest)) throw new Error('music/tracks.json must contain an array of tracks.');
@@ -55,6 +68,8 @@ await Promise.all([
   sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
   publishedTracks.createIndex({ created_at: -1 }),
   publishedTracks.createIndex({ uploader_id: 1, created_at: -1 }),
+  sharedListeningRooms.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 }),
+  sharedListeningRooms.createIndex({ 'members.user_id': 1, 'members.last_seen_at': -1 }),
   musicUsage.updateOne({ _id: 'global' }, { $setOnInsert: { usedBytes: 0 } }, { upsert: true }),
   musicUploadAttempts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
 ]);
@@ -159,6 +174,87 @@ const server = createServer(async (request, response) => {
       const session = await getSession(request);
       sendJson(response, 200, { session });
       return;
+    }
+
+    const roomRpcPath = pathname.match(/^\/listen-rooms\/rpc\/(create_room|join_room|leave_room|get_room_state)$/);
+    if (roomRpcPath && request.method === 'POST') {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Bạn cần đăng nhập tài khoản SpotiSiX.' });
+        return;
+      }
+      const body = await readJson(request);
+      let result;
+      switch (roomRpcPath[1]) {
+        case 'create_room':
+          result = await listeningRoomService.createRoom(session.user, body.p_client_id);
+          sendJson(response, 201, result);
+          return;
+        case 'join_room':
+          result = await listeningRoomService.joinRoom(session.user, {
+            roomCode: body.p_room_code,
+            clientId: body.p_client_id,
+            role: body.p_role,
+          });
+          sendJson(response, 200, result);
+          return;
+        case 'leave_room':
+          result = await listeningRoomService.leaveRoom(session.user, {
+            roomCode: body.p_room_code,
+            clientId: body.p_client_id,
+          });
+          sendJson(response, 200, result);
+          return;
+        case 'get_room_state':
+          result = await listeningRoomService.getRoomState(session.user, body.p_room_code);
+          sendJson(response, 200, result);
+          return;
+      }
+    }
+
+    const roomChannelPath = pathname.match(/^\/listen-rooms\/([A-Z0-9]{6})\/(channel|presence|events)$/i);
+    if (roomChannelPath) {
+      const session = await getSession(request);
+      if (!session) {
+        sendJson(response, 401, { error: 'Bạn cần đăng nhập tài khoản SpotiSiX.' });
+        return;
+      }
+      const roomCode = roomChannelPath[1].toUpperCase();
+      const channelAction = roomChannelPath[2].toLowerCase();
+      const url = new URL(request.url || '/', 'http://localhost');
+      if (channelAction === 'channel' && request.method === 'GET') {
+        const clientId = url.searchParams.get('client_id');
+        const rawCursor = url.searchParams.get('after');
+        const cursor = rawCursor === null ? null : Number(rawCursor);
+        sendJson(response, 200, await listeningRoomService.pollRoom(
+          session.user,
+          roomCode,
+          clientId,
+          cursor,
+        ));
+        return;
+      }
+      if (channelAction === 'presence' && request.method === 'POST') {
+        const body = await readJson(request);
+        sendJson(response, 200, await listeningRoomService.updatePresence(
+          session.user,
+          roomCode,
+          body.client_id,
+          body.presence,
+        ));
+        return;
+      }
+      if (channelAction === 'events' && request.method === 'POST') {
+        const body = await readJson(request);
+        sendJson(response, 201, await listeningRoomService.publishEvent(
+          session.user,
+          roomCode,
+          body.client_id,
+          body.event,
+          body.payload,
+        ));
+        return;
+      }
     }
 
     const profilePath = pathname.match(/^\/users\/([^/]+)\/profile$/i);
@@ -521,6 +617,10 @@ const server = createServer(async (request, response) => {
 
     sendJson(response, 404, { error: 'Not found.' });
   } catch (error) {
+    if (error instanceof ListeningRoomError) {
+      sendJson(response, error.status, { error: error.message });
+      return;
+    }
     if (error instanceof SyntaxError || error?.code === 'BODY_TOO_LARGE') {
       sendJson(response, error?.code === 'BODY_TOO_LARGE' ? 413 : 400, {
         error: error?.code === 'BODY_TOO_LARGE' ? 'Request body is too large.' : 'Invalid JSON body.',
