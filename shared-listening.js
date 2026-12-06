@@ -2,6 +2,7 @@ import { MongoListeningRoomChannel } from './js/listening-room-channel.mjs';
 
 const banner = document.getElementById('shared-listening-banner');
 const bannerLabel = document.getElementById('shared-listening-label');
+const syncAudioButton = document.getElementById('shared-listening-sync-audio');
 const inviteDialog = document.createElement('dialog');
 inviteDialog.className = 'playlist-dialog shared-invite-dialog';
 inviteDialog.innerHTML = `
@@ -41,6 +42,7 @@ let hostPersistenceTimer = null;
 let hostRoomJoinPromise = null;
 let guestClockTimer = null;
 let roomLocation = null;
+let lastHostPlaybackTimestamp = -Infinity;
 let distanceCheckInProgress = false;
 let distanceLimitTriggered = false;
 const pendingClockPings = new Map();
@@ -53,6 +55,23 @@ window.addEventListener('spotisix:room-transport-error', event => {
     void window.leaveSharedListening?.();
     window.openSpotiSixSignIn?.();
   }
+});
+
+syncAudioButton.addEventListener('click', async () => {
+  try {
+    await window.resumeSharedAudio?.();
+  } catch (error) {
+    showAppToast(error instanceof Error ? error.message : 'Không thể đồng bộ âm thanh.');
+  }
+});
+window.addEventListener('spotisix:shared-audio-blocked', () => {
+  if (roomRole === 'guest') {
+    syncAudioButton.textContent = '▶ Bấm để đồng bộ âm thanh';
+    syncAudioButton.classList.remove('hidden');
+  }
+});
+window.addEventListener('spotisix:shared-audio-ready', () => {
+  syncAudioButton.classList.add('hidden');
 });
 
 function readSavedRoomSession() {
@@ -302,7 +321,9 @@ window.leaveSharedListening = async function leaveSharedListening() {
   roomRole = null;
   roomHostId = null;
   roomHostName = '';
+  lastHostPlaybackTimestamp = -Infinity;
   hostAudioStream = null;
+  syncAudioButton.classList.add('hidden');
   banner.classList.add('hidden');
   roomIndicator.classList.add('hidden');
   roomIndicatorMembers.textContent = '';
@@ -363,6 +384,7 @@ function getLocalDisplayName() {
 function getSharedAudioTrackSnapshot() {
   const track = window.getSharedAudioTrack?.();
   if (!track) return null;
+  const timestamp = Date.now();
   return {
     trackId: track.id || `${track.title}::${track.artist}`,
     title: track.title,
@@ -378,7 +400,8 @@ function getSharedAudioTrackSnapshot() {
     currentTime: track.currentTime,
     isPlaying: track.isPlaying,
     // Mốc thời gian của máy Host; Guest dùng để bù thời gian truyền trạng thái.
-    timestamp: Date.now(),
+    timestamp,
+    serverTimestamp: timestamp,
   };
 }
 
@@ -448,6 +471,7 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
     p_role: role,
   });
   roomId = requestedRoomId;
+  lastHostPlaybackTimestamp = -Infinity;
   if (role === 'host') pendingRoomId = null;
   roomRole = role;
   roomHostId = hostId || null;
@@ -483,17 +507,17 @@ async function joinRoom({ roomId: requestedRoomId, role, hostId, hostName }) {
   });
   channel.on('broadcast', { event: 'playback-state' }, ({ payload }) => {
     if (roomRole === 'guest' && payload?.snapshot) {
-      window.applySharedPlaybackSnapshot?.(getLatencyAdjustedSnapshot(payload.snapshot), { allowSeek: false });
+      applyGuestPlaybackSnapshot(payload.snapshot, { allowSeek: false });
     }
   });
   channel.on('broadcast', { event: 'playback-change' }, ({ payload }) => {
     if (roomRole === 'guest' && payload?.snapshot) {
-      window.applySharedPlaybackSnapshot?.(getLatencyAdjustedSnapshot(payload.snapshot), { allowSeek: true });
+      applyGuestPlaybackSnapshot(payload.snapshot, { allowSeek: true });
     }
   });
   channel.on('broadcast', { event: 'room-state' }, ({ payload }) => {
     if (roomRole === 'guest' && payload?.snapshot) {
-      window.applySharedPlaybackSnapshot?.(getLatencyAdjustedSnapshot(payload.snapshot), { allowSeek: true });
+      applyGuestPlaybackSnapshot(payload.snapshot, { allowSeek: true });
     }
   });
   channel.on('broadcast', { event: 'control-request' }, ({ payload }) => {
@@ -736,19 +760,21 @@ async function sendClockPing() {
 
 function getLatencyAdjustedSnapshot(snapshot) {
   if (!snapshot || !Number.isFinite(snapshot.currentTime)) return snapshot;
-  const hostNow = Date.now() + clockSync.offsetMs;
-  const elapsedSinceSnapshot = Number.isFinite(snapshot.timestamp)
-    ? Math.max(0, (hostNow - snapshot.timestamp) / 1000)
-    : 0;
   return {
     ...snapshot,
-    // Đây là vị trí dự kiến trên timeline của Host, dùng cho giao diện.
-    // Âm thanh WebRTC vẫn là luồng liên tục, không thể seek bằng currentTime.
-    currentTime: snapshot.isPlaying
-      ? snapshot.currentTime + elapsedSinceSnapshot
-      : snapshot.currentTime,
+    // Chuyển mốc giờ Host sang đồng hồ cục bộ; vị trí được dự đoán ở player.
+    serverTimestamp: (snapshot.serverTimestamp ?? snapshot.timestamp) - clockSync.offsetMs,
     estimatedNetworkRttMs: clockSync.rttMs,
   };
+}
+
+function applyGuestPlaybackSnapshot(snapshot, options) {
+  const timestamp = Number.isFinite(snapshot.serverTimestamp)
+    ? snapshot.serverTimestamp
+    : snapshot.timestamp;
+  if (Number.isFinite(timestamp) && timestamp < lastHostPlaybackTimestamp) return;
+  if (Number.isFinite(timestamp)) lastHostPlaybackTimestamp = timestamp;
+  window.applySharedPlaybackSnapshot?.(getLatencyAdjustedSnapshot(snapshot), options);
 }
 
 async function createHostPeerConnection(remoteClientId) {

@@ -14,6 +14,7 @@ const ALLOWED_ROOM_EVENTS = new Set([
   'distance-limit',
   'peer-reconnect-request',
 ]);
+const PLAYBACK_EVENTS = new Set(['playback-state', 'playback-change', 'room-state']);
 
 export class ListeningRoomError extends Error {
   constructor(status, message) {
@@ -78,6 +79,12 @@ export class SharedRoomRealtime {
 
     const room = this.#getRoom(roomCode);
     const normalizedPayload = { ...payload };
+    if (PLAYBACK_EVENTS.has(event) && normalizedPayload.snapshot && room.latestPlaybackState) {
+      const incomingTimestamp = getPlaybackTimestamp(normalizedPayload.snapshot);
+      const latestTimestamp = getPlaybackTimestamp(room.latestPlaybackState.snapshot);
+      if (incomingTimestamp !== null && latestTimestamp !== null &&
+          incomingTimestamp < latestTimestamp) return 'ok';
+    }
     if (event === 'signal' || event === 'control-request') normalizedPayload.fromId = clientId;
     if (event === 'clock-ping') normalizedPayload.clientId = clientId;
     room.nextEventId = Math.max(Date.now(), room.nextEventId + 1);
@@ -88,6 +95,12 @@ export class SharedRoomRealtime {
       payload: normalizedPayload,
       createdAt: Date.now(),
     });
+    if (PLAYBACK_EVENTS.has(event) && normalizedPayload.snapshot) {
+      room.latestPlaybackState = {
+        id: room.nextEventId,
+        snapshot: structuredClone(normalizedPayload.snapshot),
+      };
+    }
     this.#prune(roomCode, room);
     return 'ok';
   }
@@ -99,6 +112,7 @@ export class SharedRoomRealtime {
     return {
       presence: this.getPresence(roomCode),
       cursor: room.nextEventId,
+      roomState: room.latestPlaybackState || null,
       events: room.events
         .filter(event => event.id > cursor && event.clientId !== clientId)
         .map(({ event, payload, id }) => ({ id, event, payload })),
@@ -108,7 +122,7 @@ export class SharedRoomRealtime {
   #getRoom(roomCode) {
     let room = this.#rooms.get(roomCode);
     if (!room) {
-      room = { presence: new Map(), events: [], nextEventId: 0 };
+      room = { presence: new Map(), events: [], nextEventId: 0, latestPlaybackState: null };
       this.#rooms.set(roomCode, room);
     }
     return room;
@@ -281,6 +295,10 @@ export function createListeningRoomService({ rooms, realtime, now = () => new Da
 
   async function publishEvent(user, roomCode, clientId, event, payload) {
     const room = await requireRoomMember(rooms, user, roomCode, clientId, now());
+    const member = room.members.find(item => item.client_id === clientId);
+    if (PLAYBACK_EVENTS.has(event) && member?.role !== 'host') {
+      throw new ListeningRoomError(403, 'Chỉ Host mới có thể cập nhật trạng thái phát nhạc.');
+    }
     realtime.publish(room._id, clientId, event, payload);
     return { success: true };
   }
@@ -378,4 +396,9 @@ function normalizeLocation(location) {
   if (!location || !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)
     || Math.abs(location.latitude) > 90 || Math.abs(location.longitude) > 180) return null;
   return { latitude: location.latitude, longitude: location.longitude };
+}
+
+function getPlaybackTimestamp(snapshot) {
+  if (Number.isFinite(snapshot?.serverTimestamp)) return snapshot.serverTimestamp;
+  return Number.isFinite(snapshot?.timestamp) ? snapshot.timestamp : null;
 }

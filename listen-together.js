@@ -52,6 +52,7 @@ import { shouldCreateRoomInsteadOfJoining } from './js/listening-room-flow.mjs';
 
   let activeRoomCode = '';
   let lastMembers = [];
+  let audioNeedsGesture = false;
 
   function notify(message, isError = false, requiresLogin = false) {
     status.textContent = message;
@@ -116,8 +117,11 @@ import { shouldCreateRoomInsteadOfJoining } from './js/listening-room-flow.mjs';
     const show = active && role === 'guest';
     enableAudioButton.classList.toggle('hidden', !show);
     dialogEnableAudioButton.classList.toggle('hidden', !show);
-    enableAudioButton.textContent = '▶ Bật âm thanh phòng';
-    dialogEnableAudioButton.textContent = '▶ Bật âm thanh phòng';
+    const audioLabel = audioNeedsGesture
+      ? '▶ Bấm để đồng bộ âm thanh'
+      : '▶ Bật âm thanh phòng';
+    enableAudioButton.textContent = audioLabel;
+    dialogEnableAudioButton.textContent = audioLabel;
     enableAudioButton.title = 'Nếu chưa nghe thấy nhạc, nhấn để cho phép trình duyệt phát âm thanh.';
     dialogEnableAudioButton.title = enableAudioButton.title;
   }
@@ -514,12 +518,15 @@ async function refreshRoom() {
   window.addEventListener('spotisix:track-change', renderRoomDialogTrack);
   window.addEventListener('spotisix:shared-audio-blocked', (event) => {
     const reason = event.detail?.message;
+    audioNeedsGesture = true;
     notifyRoomDialog(
-      `${reason || 'Trình duyệt chưa phát được âm thanh.'} Nhấn “Bật âm thanh” để thử lại.`,
+      `${reason || 'Trình duyệt chưa phát được âm thanh.'} Bấm để đồng bộ âm thanh.`,
       true,
     );
+    renderAudioActions(true, window.getSharedListeningRoomState?.()?.role);
   });
   window.addEventListener('spotisix:shared-audio-ready', () => {
+    audioNeedsGesture = false;
     const state = window.getSharedListeningRoomState?.();
     renderAudioActions(Boolean(state?.active), state?.role);
   });

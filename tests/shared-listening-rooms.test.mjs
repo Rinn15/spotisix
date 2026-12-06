@@ -151,6 +151,55 @@ test('keeps location in transient presence and relays authenticated room events'
   assert.equal(result.events[0].event, 'signal');
 });
 
+test('retains the newest host playback snapshot for guests who join later', async () => {
+  const { service } = createService();
+  const { room_code: roomCode } = await service.createRoom(host, 'host-client');
+  await service.joinRoom(guest, { roomCode, clientId: 'guest-client' });
+  const snapshot = {
+    trackId: 'track-1',
+    currentTime: 42,
+    isPlaying: true,
+    serverTimestamp: Date.now(),
+  };
+  await service.publishEvent(host, roomCode, 'host-client', 'playback-change', { snapshot });
+
+  const result = await service.pollRoom(guest, roomCode, 'guest-client', Number.MAX_SAFE_INTEGER);
+
+  assert.deepEqual(result.events, []);
+  assert.deepEqual(result.roomState.snapshot, snapshot);
+});
+
+test('guests cannot overwrite the host playback source of truth', async () => {
+  const { service } = createService();
+  const { room_code: roomCode } = await service.createRoom(host, 'host-client');
+  await service.joinRoom(guest, { roomCode, clientId: 'guest-client' });
+
+  await assert.rejects(
+    service.publishEvent(guest, roomCode, 'guest-client', 'playback-state', {
+      snapshot: { trackId: 'guest-track', currentTime: 0, isPlaying: true },
+    }),
+    error => error instanceof ListeningRoomError && error.status === 403,
+  );
+});
+
+test('late host playback snapshots cannot replace newer room state', async () => {
+  const { service } = createService();
+  const { room_code: roomCode } = await service.createRoom(host, 'host-client');
+  await service.joinRoom(guest, { roomCode, clientId: 'guest-client' });
+  await service.publishEvent(host, roomCode, 'host-client', 'playback-state', {
+    snapshot: { currentTime: 30, isPlaying: true, serverTimestamp: 2000 },
+  });
+  await service.publishEvent(host, roomCode, 'host-client', 'playback-state', {
+    snapshot: { currentTime: 0, isPlaying: true, serverTimestamp: 1000 },
+  });
+
+  const result = await service.pollRoom(guest, roomCode, 'guest-client', 0);
+
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].payload.snapshot.currentTime, 30);
+  assert.equal(result.roomState.snapshot.currentTime, 30);
+});
+
 test('rejects unauthenticated room creation and prevents another account polling a room', async () => {
   const { service } = createService();
   await assert.rejects(
@@ -226,7 +275,10 @@ test('room channel polls authenticated presence and broadcasts events to peers',
       return {
         presence: { 'host-client': [{ displayName: 'Host', role: 'host' }] },
         cursor: 1,
-        events: [{ id: 1, event: 'room-state', payload: { snapshot: { isPlaying: true } } }],
+        events: requests.length === 1
+          ? [{ id: 1, event: 'room-state', payload: { snapshot: { isPlaying: true } } }]
+          : [],
+        roomState: { id: 2, snapshot: { isPlaying: true, trackId: 'latest' } },
       };
     },
   });
@@ -242,6 +294,37 @@ test('room channel polls authenticated presence and broadcasts events to peers',
   assert.match(requests[0].path, /^\/listen-rooms\/ABC234\/channel\?/);
   assert.equal(joined, 'host-client');
   assert.equal(synchronized, true);
-  assert.deepEqual(received, { snapshot: { isPlaying: true } });
+  assert.deepEqual(received, { snapshot: { isPlaying: true, trackId: 'latest' } });
+  let latest;
+  channel.on('broadcast', { event: 'room-state' }, event => { latest = event.payload; });
+  await channel.poll();
+  assert.equal(latest, undefined);
   assert.equal(channel.presenceState()['host-client'][0].role, 'host');
+});
+
+test('room channel drops stale playback events when a newer cached snapshot is available', async () => {
+  const channel = new MongoListeningRoomChannel({
+    roomCode: 'ABC234',
+    clientId: 'guest-client',
+    request: async () => ({
+      presence: {},
+      cursor: 2,
+      events: [{
+        id: 1,
+        event: 'playback-state',
+        payload: { snapshot: { currentTime: 0, serverTimestamp: 1000 } },
+      }],
+      roomState: {
+        id: 2,
+        snapshot: { currentTime: 30, serverTimestamp: 2000 },
+      },
+    }),
+  });
+  const received = [];
+  channel.on('broadcast', { event: 'playback-state' }, event => received.push(event.payload.snapshot));
+  channel.on('broadcast', { event: 'room-state' }, event => received.push(event.payload.snapshot));
+
+  await channel.poll();
+
+  assert.deepEqual(received, [{ currentTime: 30, serverTimestamp: 2000 }]);
 });
