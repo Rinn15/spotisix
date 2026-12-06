@@ -19,6 +19,7 @@ const runtimeAssets = [
   'music/du-bao-thoi-tiet-hom-nay-mua.png',
   'music/river-flows-in-you.png',
   'music/cau-tra-loi.png',
+  'music/vet-mua.png',
   'music/vu-bao-tang-cua-nuoi-tiec.jpeg',
   'album_aurora.jpg',
   'album_jazz.jpg',
