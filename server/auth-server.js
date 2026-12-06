@@ -219,6 +219,8 @@ const server = createServer(async (request, response) => {
             uploader_name: 1,
             title: 1,
             artist: 1,
+            artist_name: 1,
+            artists: 1,
             album: 1,
             object_path: 1,
             mime_type: 1,
@@ -686,6 +688,8 @@ function toPublicTrack(track, moodOverride = null, uploaderName = null) {
   const { title, artist } = resolvePublishedTrackMetadata({
     title: track.title,
     artist: track.artist,
+    artist_name: track.artist_name,
+    artists: track.artists,
     uploaderName: resolvedUploaderName,
   });
 
