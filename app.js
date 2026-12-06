@@ -5627,6 +5627,9 @@ const trackArtworkOverrides = new Map([
   ['river flows in you', './music/river-flows-in-you.png'],
   ['cau tra loi', './music/cau-tra-loi.png'],
   ['vet mua', './music/vet-mua.png'],
+  ['haru haru', './music/haru-haru.png'],
+  ['thang dien', './music/thang-dien.png'],
+  ['golden hour', './music/golden-hour.png'],
 ]);
 
 function normalizeSpotifyTrack(track) {
