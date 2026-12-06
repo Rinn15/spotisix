@@ -5654,7 +5654,15 @@ function normalizeSpotifyTrack(track) {
 }
 
 function getTrackDisplayOverride(title) {
-  const normalizedTitle = String(title || '')
+  let artworkTitle = String(title || '').trim();
+  const artworkSuffix = /\s*(?:(?:\((?:piano\s+(?:version|cover)|cover|karaoke(?:\s+version)?|official(?:\s+(?:mv|music video|video|audio))?|mp3\.pm)\))|\(\d+\)|piano\s+version|mp3\.pm)\s*$/i;
+  let previousTitle;
+  do {
+    previousTitle = artworkTitle;
+    artworkTitle = artworkTitle.replace(artworkSuffix, '').trim();
+  } while (artworkTitle !== previousTitle);
+
+  const normalizedTitle = artworkTitle
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/gi, 'd')
