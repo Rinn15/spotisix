@@ -3026,6 +3026,7 @@ body.queue-hidden .queue-panel { display: none; }
 }
 .playlist-dialog select:focus { outline: 2px solid #fff; outline-offset: 1px; }
 .mood-add-track-label { font-size: 12px; font-weight: 600; }
+.mood-add-track-selection-count { margin: -4px 0 8px; color: var(--sp-green-light); font-size: 12px; font-weight: 600; }
 .mood-add-track-options {
   display: flex;
   flex-direction: column;
@@ -3055,6 +3056,7 @@ body.queue-hidden .queue-panel { display: none; }
   height: 16px;
   margin: 0;
   accent-color: var(--sp-green);
+  cursor: pointer;
 }
 .mood-add-track-option img {
   width: 46px;
