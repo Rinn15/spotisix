@@ -845,12 +845,37 @@ async function handleSignal(payload) {
     connection.ontrack = event => {
       void window.attachSharedAudioStream?.(event.streams[0]);
     };
-    connection.onconnectionstatechange = () => {
-      if (connection.connectionState === 'failed' && roomRole === 'guest' && roomChannel) {
+    let reconnectTimer = null;
+    let reconnectRequested = false;
+    const requestReconnect = () => {
+      if (reconnectRequested || roomRole !== 'guest' || !roomChannel ||
+          !['disconnected', 'failed'].includes(connection.connectionState)) return;
+      reconnectRequested = true;
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      if (peerConnections.get(payload.fromId) === connection) {
         peerConnections.delete(payload.fromId);
         pendingIceCandidates.delete(payload.fromId);
-        // Yêu cầu Host tạo lại PeerConnection; luồng mới sẽ bắt đầu từ bài đang phát.
-        void sendRoomMessage('peer-reconnect-request', { guestId: clientId });
+      }
+      connection.close();
+      void sendRoomMessage('peer-reconnect-request', { guestId: clientId });
+    };
+    connection.onconnectionstatechange = () => {
+      if (connection.connectionState === 'connected') {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        return;
+      }
+      if (connection.connectionState === 'failed') {
+        requestReconnect();
+      } else if (connection.connectionState === 'disconnected' && reconnectTimer === null) {
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          requestReconnect();
+        }, 3000);
+      } else if (connection.connectionState === 'closed') {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
       }
     };
   }
