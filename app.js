@@ -332,6 +332,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.getSharedAudioTrack = function getSharedAudioTrack() {
     const song = songs[state.currentSong];
     const track = sharedTrackMetadata || song;
+    if (!track) return null;
     return {
       ...track,
       id: track.trackId || track.id || `${track.title}::${track.artist}`,
