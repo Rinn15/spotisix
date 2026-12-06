@@ -221,6 +221,7 @@ acceptInviteButton.addEventListener('click', () => {
   const invite = activeInvite;
   activeInvite = null;
   inviteDialog.close();
+  window.allowSharedPlaybackFromUserAction?.();
   void respondToInvite(invite, true);
   void joinRoom({
     roomId: invite.roomId,
@@ -995,6 +996,7 @@ window.joinSharedListeningRoomByCode =
     if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error("Mã phòng không hợp lệ.");
     if (roomChannel && roomRole)
       throw new Error("Bạn đang ở trong một phòng khác. Hãy rời phòng trước.");
+    window.allowSharedPlaybackFromUserAction?.();
     await joinRoom({
       roomId: code,
       role: "guest",
@@ -1009,11 +1011,8 @@ window.restoreSharedListeningRoom = function restoreSharedListeningRoom() {
   const saved = readSavedRoomSession();
   if (!saved || roomChannel) return Promise.resolve(false);
   roomRestorePromise = (async () => {
-    if (saved.role === 'host') {
-      const restored = await window.restoreSharedListeningPlayback?.(saved.snapshot);
-      if (!restored) {
-        throw new Error('Không khôi phục được bài hát của Host. Hãy chọn và phát lại một bài.');
-      }
+    if (saved.role === 'host' && !window.getSharedAudioTrack?.()) {
+      throw new Error('Không có bài hát khả dụng để khôi phục phòng Host.');
     }
     await joinRoom({
       roomId: saved.roomCode,
